@@ -1,0 +1,246 @@
+-- Empire HQ database schema
+-- Run once in Supabase: Dashboard > SQL Editor > New query > paste all of this > Run.
+-- Safe to re-run: it uses "if not exists" / "or replace" where possible.
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------
+-- Tables
+-- ---------------------------------------------------------------
+create table if not exists public.workspaces (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(name) between 1 and 80),
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.workspace_members (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.workspaces (id) on delete cascade,
+  user_id uuid references auth.users (id) on delete set null,   -- null until the invited person signs in
+  email text not null default '' check (email = lower(email)),
+  name text not null check (char_length(name) between 1 and 60),
+  color text not null default '#C6F432',
+  role text not null default 'member' check (role in ('owner', 'member')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.businesses (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.workspaces (id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 60),
+  color text not null default '#7C9CFF',
+  position int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.tasks (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.workspaces (id) on delete cascade,
+  business_id uuid references public.businesses (id) on delete set null,
+  title text not null check (char_length(title) between 1 and 300),
+  status text not null default 'next' check (status in ('in_progress', 'next', 'waiting', 'done')),
+  priority text not null default 'P3' check (priority in ('P1', 'P2', 'P3', 'P4')),
+  due_date date,
+  due_time text,
+  assignee_id uuid references public.workspace_members (id) on delete set null,
+  requester_id uuid references public.workspace_members (id) on delete set null,
+  next_step text not null default '',
+  notes text not null default '',
+  steps jsonb not null default '[]'::jsonb,
+  timer_started_at timestamptz,
+  time_spent_sec int not null default 0,
+  created_by uuid references public.workspace_members (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+
+create table if not exists public.task_updates (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.tasks (id) on delete cascade,
+  workspace_id uuid not null references public.workspaces (id) on delete cascade,
+  member_id uuid references public.workspace_members (id) on delete set null,
+  body text not null check (char_length(body) between 1 and 5000),
+  created_at timestamptz not null default now()
+);
+
+-- Indexes for foreign keys and the queries the app runs
+create index if not exists workspaces_owner_idx on public.workspaces (owner_id);
+create index if not exists members_workspace_idx on public.workspace_members (workspace_id);
+create index if not exists members_user_idx on public.workspace_members (user_id);
+create index if not exists members_email_idx on public.workspace_members (email) where user_id is null;
+create index if not exists businesses_workspace_idx on public.businesses (workspace_id);
+create index if not exists tasks_workspace_idx on public.tasks (workspace_id);
+create index if not exists tasks_business_idx on public.tasks (business_id);
+create index if not exists tasks_assignee_idx on public.tasks (assignee_id);
+create index if not exists tasks_requester_idx on public.tasks (requester_id);
+create index if not exists tasks_created_by_idx on public.tasks (created_by);
+create index if not exists updates_task_idx on public.task_updates (task_id);
+create index if not exists updates_workspace_created_idx on public.task_updates (workspace_id, created_at desc);
+create index if not exists updates_member_idx on public.task_updates (member_id);
+
+-- ---------------------------------------------------------------
+-- Helper functions (private schema = not reachable through the API)
+-- ---------------------------------------------------------------
+create schema if not exists private;
+
+create or replace function private.is_member(ws uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.workspace_members m
+    where m.workspace_id = ws and m.user_id = (select auth.uid())
+  );
+$$;
+
+create or replace function private.is_owner(ws uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.workspaces w
+    where w.id = ws and w.owner_id = (select auth.uid())
+  );
+$$;
+
+-- Members can't move themselves into another workspace or take over someone else's row.
+create or replace function private.guard_member_update()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.workspace_id <> old.workspace_id then
+    raise exception 'workspace_id cannot change';
+  end if;
+  if new.user_id is distinct from old.user_id
+     and not (old.user_id is null and new.user_id = (select auth.uid()))
+     and not private.is_owner(old.workspace_id) then
+    raise exception 'not allowed to change who this member is';
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.is_member(uuid) from public;
+revoke all on function private.is_owner(uuid) from public;
+revoke all on function private.guard_member_update() from public;
+grant usage on schema private to authenticated;
+grant execute on function private.is_member(uuid) to authenticated;
+grant execute on function private.is_owner(uuid) to authenticated;
+
+drop trigger if exists guard_member_update on public.workspace_members;
+create trigger guard_member_update before update on public.workspace_members
+  for each row execute function private.guard_member_update();
+
+-- ---------------------------------------------------------------
+-- Row level security
+-- ---------------------------------------------------------------
+alter table public.workspaces enable row level security;
+alter table public.workspace_members enable row level security;
+alter table public.businesses enable row level security;
+alter table public.tasks enable row level security;
+alter table public.task_updates enable row level security;
+
+-- workspaces
+drop policy if exists "ws select" on public.workspaces;
+create policy "ws select" on public.workspaces for select to authenticated
+  using (owner_id = (select auth.uid()) or private.is_member(id));
+drop policy if exists "ws insert" on public.workspaces;
+create policy "ws insert" on public.workspaces for insert to authenticated
+  with check (owner_id = (select auth.uid()));
+drop policy if exists "ws update" on public.workspaces;
+create policy "ws update" on public.workspaces for update to authenticated
+  using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()));
+drop policy if exists "ws delete" on public.workspaces;
+create policy "ws delete" on public.workspaces for delete to authenticated
+  using (owner_id = (select auth.uid()));
+
+-- members: everyone in the workspace sees the team; owner manages it;
+-- an invited person can see and claim the row that has their email.
+drop policy if exists "members select" on public.workspace_members;
+create policy "members select" on public.workspace_members for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or private.is_member(workspace_id)
+    or private.is_owner(workspace_id)
+    or (user_id is null and email = lower((select auth.jwt()) ->> 'email'))
+  );
+drop policy if exists "members insert" on public.workspace_members;
+create policy "members insert" on public.workspace_members for insert to authenticated
+  with check (private.is_owner(workspace_id));
+drop policy if exists "members update" on public.workspace_members;
+create policy "members update" on public.workspace_members for update to authenticated
+  using (
+    private.is_owner(workspace_id)
+    or user_id = (select auth.uid())
+    or (user_id is null and email = lower((select auth.jwt()) ->> 'email'))
+  )
+  with check (private.is_owner(workspace_id) or user_id = (select auth.uid()));
+drop policy if exists "members delete" on public.workspace_members;
+create policy "members delete" on public.workspace_members for delete to authenticated
+  using (private.is_owner(workspace_id) and user_id is distinct from (select auth.uid()));
+
+-- businesses: everyone sees, owner manages
+drop policy if exists "biz select" on public.businesses;
+create policy "biz select" on public.businesses for select to authenticated
+  using (private.is_member(workspace_id));
+drop policy if exists "biz insert" on public.businesses;
+create policy "biz insert" on public.businesses for insert to authenticated
+  with check (private.is_owner(workspace_id));
+drop policy if exists "biz update" on public.businesses;
+create policy "biz update" on public.businesses for update to authenticated
+  using (private.is_owner(workspace_id)) with check (private.is_owner(workspace_id));
+drop policy if exists "biz delete" on public.businesses;
+create policy "biz delete" on public.businesses for delete to authenticated
+  using (private.is_owner(workspace_id));
+
+-- tasks: every member can create, edit and finish tasks
+drop policy if exists "tasks select" on public.tasks;
+create policy "tasks select" on public.tasks for select to authenticated
+  using (private.is_member(workspace_id));
+drop policy if exists "tasks insert" on public.tasks;
+create policy "tasks insert" on public.tasks for insert to authenticated
+  with check (private.is_member(workspace_id));
+drop policy if exists "tasks update" on public.tasks;
+create policy "tasks update" on public.tasks for update to authenticated
+  using (private.is_member(workspace_id)) with check (private.is_member(workspace_id));
+drop policy if exists "tasks delete" on public.tasks;
+create policy "tasks delete" on public.tasks for delete to authenticated
+  using (private.is_member(workspace_id));
+
+-- updates (the thread on each task): post as yourself only
+drop policy if exists "updates select" on public.task_updates;
+create policy "updates select" on public.task_updates for select to authenticated
+  using (private.is_member(workspace_id));
+drop policy if exists "updates insert" on public.task_updates;
+create policy "updates insert" on public.task_updates for insert to authenticated
+  with check (
+    private.is_member(workspace_id)
+    and exists (
+      select 1 from public.workspace_members m
+      where m.id = member_id and m.workspace_id = task_updates.workspace_id and m.user_id = (select auth.uid())
+    )
+  );
+drop policy if exists "updates delete" on public.task_updates;
+create policy "updates delete" on public.task_updates for delete to authenticated
+  using (
+    exists (select 1 from public.workspace_members m where m.id = member_id and m.user_id = (select auth.uid()))
+    or private.is_owner(workspace_id)
+  );
+
+-- ---------------------------------------------------------------
+-- API access (new tables are not exposed by default) — signed-in users only
+-- ---------------------------------------------------------------
+revoke all on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates from anon;
+grant select, insert, update, delete on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates to authenticated;
+
+-- ---------------------------------------------------------------
+-- Realtime (live sync between phone and laptop)
+-- ---------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['workspace_members', 'businesses', 'tasks', 'task_updates'] loop
+    if not exists (
+      select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;

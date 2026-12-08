@@ -1,0 +1,401 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import TaskCard, { Avatar, EditText, ago, ConfirmButton } from './TaskCard.jsx';
+import { COLORS, PERSON_COLORS, PRIORITIES, STATUSES, byScore, dueInfo, parseQuickAdd, planPrompt, claudeUrl, score, ls } from './logic.js';
+import { isCloud } from './store.js';
+
+const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
+const firstName = (m) => (m ? m.name.split(' ')[0] : '');
+
+/* ------------------------------ HOME ------------------------------ */
+export function Home({ ctx, actions, go, openTask }) {
+  const { tasks, businesses, members, me } = ctx;
+  const open = tasks.filter((t) => t.status !== 'done').sort(byScore);
+  const mine = open.filter((t) => t.assignee_id === me.id);
+  const top = mine[0] || open[0];
+  const dueToday = open.filter((t) => { const n = dueInfo(t).n; return n !== null && n <= 0; });
+  const today = open.filter((t) => { const n = dueInfo(t).n; return (n !== null && n <= 0) || t.status === 'in_progress'; });
+  const waiting = open.filter((t) => t.status === 'waiting').length;
+  const withTeam = open.filter((t) => t.assignee_id && t.assignee_id !== me.id).length;
+
+  const stepDone = (t) => {
+    const steps = t.steps || [];
+    const i = steps.findIndex((s) => !s.done);
+    if (i < 0) { actions.updateTask(t.id, { status: 'done' }); actions.addUpdate(t.id, 'Marked done'); return; }
+    const next = steps.map((s, j) => (j === i ? { ...s, done: true } : s));
+    const nx = next.find((s) => !s.done);
+    actions.updateTask(t.id, { steps: next, next_step: nx ? nx.text : 'All steps done — mark it complete', status: t.status === 'next' ? 'in_progress' : t.status });
+    actions.addUpdate(t.id, 'Done: ' + steps[i].text);
+  };
+
+  return (
+    <>
+      <header className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', gap: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span className="sub">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+          <h1 style={{ fontSize: 32 }}>{greet()}, {firstName(me)}</h1>
+          <span style={{ fontSize: 15, color: '#C9CDD4' }}>{dueToday.length} due today · {waiting} waiting on others · {withTeam} with your team</span>
+        </div>
+        <div className="row">
+          {open.length > 0 && <a className="btn violet" href={claudeUrl(planPrompt(open, ctx))} target="_blank" rel="noopener noreferrer">✦ Plan my day with Claude</a>}
+          <button className="btn" onClick={() => go('settings')} aria-label="Settings">⚙</button>
+        </div>
+      </header>
+
+      {top ? <NextMove t={top} ctx={ctx} onDone={() => stepDone(top)} onOpen={() => openTask(top.id)} onSend={() => openTask(top.id, 'send')} />
+        : <div className="hero"><span className="eyebrow">Your next move</span><span className="big">Nothing open. Add your first task.</span>
+          <div><button className="btn lime" onClick={() => go('tasks', { focus: true })}>+ Add a task</button></div></div>}
+
+      <div className="grid">
+        <section className="card">
+          <h2>Today</h2>
+          {today.length === 0 && <span className="sub">Nothing due today.</span>}
+          {today.map((t) => { const b = businesses.find((x) => x.id === t.business_id); const w = members.find((x) => x.id === t.assignee_id); const d = dueInfo(t); const pr = PRIORITIES[t.priority];
+            return (
+              <button key={t.id} className="listbtn" onClick={() => openTask(t.id)}>
+                <span className="time" style={{ color: d.color }}>{d.n !== null && d.n <= 0 ? (t.due_time || d.label) : 'Ongoing'}</span>
+                <span className="stripe" style={{ background: b ? b.color : '#4A4F5C' }} />
+                <span className="two"><b>{t.title}</b><small>{b ? b.name : 'No business'} · {w ? w.name : 'Unassigned'}</small></span>
+                <span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span>
+              </button>);
+          })}
+        </section>
+        <section className="card">
+          <h2>Team right now</h2>
+          {members.map((m) => { const theirs = open.filter((t) => t.assignee_id === m.id); const cur = theirs.find((t) => t.status === 'in_progress') || theirs[0];
+            return (
+              <div key={m.id} className="row" style={{ flexWrap: 'nowrap', gap: 12 }}>
+                <Avatar member={m} size={34} />
+                <span className="two"><b>{m.id === me.id ? 'You' : m.name}</b><small>{cur ? (cur.status === 'in_progress' ? 'Working on: ' : cur.status === 'waiting' ? 'Waiting on: ' : 'Up next: ') + cur.title : 'Nothing assigned'}</small></span>
+                <span className="sub">{theirs.length} open</span>
+              </div>);
+          })}
+          {members.length < 2 && <button className="btn sm" style={{ alignSelf: 'flex-start' }} onClick={() => go('settings')}>+ Add people</button>}
+        </section>
+      </div>
+
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}><h2>Businesses at a glance</h2><button className="btn sm ghost" onClick={() => go('settings')}>Edit businesses</button></div>
+        {businesses.length === 0 ? <div className="empty">No businesses yet. <button className="btn sm" onClick={() => go('settings')}>Add one</button></div> : (
+          <div className="bizgrid">
+            {businesses.map((b) => { const s = bizStats(b, tasks);
+              return (
+                <button key={b.id} className="bizcard" onClick={() => go('tasks', { biz: b.id })}>
+                  <span className="row" style={{ width: '100%', flexWrap: 'nowrap' }}><span className="sq" style={{ width: 10, height: 10, background: b.color }} /><b style={{ flex: 1, fontSize: 14 }}>{b.name}</b><span style={{ fontSize: 12, color: s.urgent ? '#FF8A8A' : '#8A8F98' }}>{s.urgent ? s.urgent + ' due' : s.open + ' open'}</span></span>
+                  <span style={{ fontSize: 13, color: '#C9CDD4', lineHeight: 1.4 }}>→ {s.next}</span>
+                  <span className="row" style={{ width: '100%', flexWrap: 'nowrap' }}><span className="bar" style={{ flex: 1, height: 4 }}><span style={{ width: s.pct + '%', background: b.color }} /></span><span className="sub" style={{ fontSize: 12 }}>{s.done}/{s.total} done</span></span>
+                </button>);
+            })}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+export function bizStats(b, tasks) {
+  const ts = tasks.filter((t) => t.business_id === b.id);
+  const open = ts.filter((t) => t.status !== 'done').sort(byScore);
+  const done = ts.length - open.length;
+  const urgent = open.filter((t) => { const n = dueInfo(t).n; return n !== null && n <= 0; }).length;
+  return { total: ts.length, open: open.length, done, urgent, pct: ts.length ? Math.round((done / ts.length) * 100) : 0, next: open[0] ? (open[0].next_step || open[0].title) : 'Nothing open' };
+}
+
+function NextMove({ t, ctx, onDone, onOpen, onSend }) {
+  const b = ctx.businesses.find((x) => x.id === t.business_id);
+  const req = ctx.members.find((x) => x.id === t.requester_id);
+  const steps = t.steps || []; const n = steps.filter((s) => s.done).length; const d = dueInfo(t);
+  return (
+    <section className="hero" aria-label="Your next move">
+      <div className="row"><span className="eyebrow">Your next move</span><span className="sub" style={{ fontSize: 12 }}>highest score · {score(t).value.toFixed(1)}</span></div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span className="big">{t.next_step || 'Decide the next step for this task'}</span>
+        <span style={{ color: '#C9CDD4' }}>for <b style={{ color: '#fff' }}>{t.title}</b></span>
+      </div>
+      <div className="row">
+        <span className="chip"><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
+        <span className="chip">Asked by {req ? (req.id === ctx.me.id ? 'you' : req.name) : 'you'}</span>
+        <span className="chip" style={{ color: d.color }}>{d.full}</span>
+        {steps.length > 0 && <span className="chip">Step {Math.min(n + 1, steps.length)} of {steps.length}</span>}
+      </div>
+      <div className="row">
+        <button className="btn lime" onClick={onDone}>✓ {steps.some((s) => !s.done) ? 'Step done' : 'Mark done'}</button>
+        <button className="btn" onClick={onOpen}>Open task</button>
+        <button className="btn violet" onClick={onSend}>✦ Write with Claude</button>
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------ TASKS ------------------------------ */
+export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, focusSignal }) {
+  const { tasks, businesses, members, me } = ctx;
+  const [group, setGroup] = useState(() => ls.get('empirehq:group', 'business'));
+  const [collapsed, setCollapsed] = useState({ done: true });
+  const [draft, setDraft] = useState('');
+  const inputRef = useRef(null);
+  useEffect(() => { ls.set('empirehq:group', group); }, [group]);
+  useEffect(() => { if (focusSignal && inputRef.current) inputRef.current.focus(); }, [focusSignal]);
+
+  const scoped = tasks.filter((t) => biz === 'all' || t.business_id === biz).sort(byScore);
+  const openT = scoped.filter((t) => t.status !== 'done');
+  const doneT = scoped.filter((t) => t.status === 'done').sort((a, b) => (b.completed_at || '').localeCompare(a.completed_at || '')).slice(0, 50);
+  let groups;
+  if (group === 'status') groups = STATUSES.map((s) => ({ key: s.id, name: s.label, color: s.color, items: s.id === 'done' ? doneT : openT.filter((t) => t.status === s.id) }));
+  else if (group === 'person') groups = [...members.map((m) => ({ key: 'p' + m.id, name: m.id === me.id ? m.name + ' (you)' : m.name, color: m.color, items: openT.filter((t) => t.assignee_id === m.id) })),
+    { key: 'none', name: 'Unassigned', color: '#4A4F5C', items: openT.filter((t) => !t.assignee_id) }, { key: 'done', name: 'Done', color: '#4ADE80', items: doneT }];
+  else groups = [...businesses.map((b) => ({ key: 'b' + b.id, name: b.name, color: b.color, items: openT.filter((t) => t.business_id === b.id) })),
+    { key: 'nobiz', name: 'No business', color: '#4A4F5C', items: openT.filter((t) => !t.business_id) }, { key: 'done', name: 'Done', color: '#4ADE80', items: doneT }];
+  groups = groups.filter((g) => g.items.length);
+
+  const add = () => {
+    if (!draft.trim()) return;
+    const p = parseQuickAdd(draft, businesses, members, { assignee_id: me.id, business_id: biz === 'all' ? null : biz });
+    const id = actions.addTask({ ...p, title: p.title || 'New task' });
+    setDraft(''); setOpen(id, 'overview');
+  };
+  const current = businesses.find((b) => b.id === biz);
+
+  return (
+    <>
+      <header className="row" style={{ gap: 12 }}>
+        <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h1>{current ? current.name : 'All tasks'}</h1>
+          <span className="sub">{openT.length} open · ranked by priority score · click a task to open it</span>
+        </div>
+        <div className="seg" role="group" aria-label="Group by">
+          {[['business', 'Business'], ['status', 'Status'], ['person', 'Person']].map(([k, l]) => <button key={k} className={group === k ? 'on' : ''} onClick={() => setGroup(k)}>{l}</button>)}
+        </div>
+      </header>
+      <div className="mobile-biz">
+        <button className={'pill' + (biz === 'all' ? ' on' : '')} onClick={() => setBiz('all')}>All</button>
+        {businesses.map((b) => <button key={b.id} className={'pill' + (biz === b.id ? ' on' : '')} onClick={() => setBiz(b.id)} style={{ whiteSpace: 'nowrap' }}>{b.name}</button>)}
+      </div>
+      <div className="composer">
+        <label>
+          <span className="sr">New task</span>
+          <span className="plusbox">+</span>
+          <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()}
+            placeholder={current ? `Add a task to ${current.name}…` : 'Add a task…  e.g.  Send invoice fri p1 @name #business'} />
+          <button className={'btn sm' + (draft.trim() ? ' lime' : '')} onClick={add}>Add ↵</button>
+        </label>
+        <div className="hints"><span>p1–p4</span><span>today · tomorrow · fri</span><span>@person</span><span>#business</span></div>
+      </div>
+      {groups.length === 0 && <div className="empty">No tasks here yet. Type one above and press Enter.</div>}
+      {groups.map((g) => {
+        const isCol = collapsed[g.key];
+        return (
+          <section key={g.key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button className="grouphead" onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}>
+              <span style={{ width: 12, color: '#8A8F98' }}>{isCol ? '▸' : '▾'}</span><span className="sq" style={{ width: 9, height: 9, background: g.color }} />{g.name}<span className="n">{g.items.length}</span>
+            </button>
+            {!isCol && g.items.map((t) => (
+              <TaskCard key={t.id} task={t} ctx={ctx} actions={actions} open={openId === t.id} tab={openId === t.id ? openTab : 'overview'}
+                onToggle={() => setOpen(openId === t.id ? null : t.id, 'overview')} onTab={(k) => setOpen(t.id, k)} />
+            ))}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+/* ------------------------------ BOARD ------------------------------ */
+export function Board({ ctx, actions, biz, openTask }) {
+  const { tasks, businesses, members } = ctx;
+  const [over, setOver] = useState(null);
+  const scoped = tasks.filter((t) => biz === 'all' || t.business_id === biz).sort(byScore);
+  return (
+    <>
+      <header style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><h1>Board</h1><span className="sub">Drag a card to change its status. Click to open it.</span></header>
+      <div className="board">
+        {STATUSES.map((s) => {
+          const items = s.id === 'done' ? scoped.filter((t) => t.status === 'done').slice(0, 20) : scoped.filter((t) => t.status === s.id);
+          return (
+            <div key={s.id} className={'col' + (over === s.id ? ' drop' : '')}
+              onDragOver={(e) => { e.preventDefault(); setOver(s.id); }} onDragLeave={() => setOver(null)}
+              onDrop={(e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) actions.updateTask(id, { status: s.id }); }}>
+              <div className="colhead"><span className="dot" style={{ background: s.color, width: 8, height: 8 }} /><span style={{ flex: 1 }}>{s.label}</span><span className="muted" style={{ fontWeight: 500 }}>{items.length}</span></div>
+              {items.map((t) => { const b = businesses.find((x) => x.id === t.business_id); const w = members.find((x) => x.id === t.assignee_id); const pr = PRIORITIES[t.priority]; const d = dueInfo(t);
+                return (
+                  <button key={t.id} className="bcard" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', t.id)} onClick={() => openTask(t.id)}>
+                    <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
+                    <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>{t.title}</span>
+                    {t.next_step && <span style={{ fontSize: 12, color: '#9BA1AD', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
+                    <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span><span style={{ flex: 1, fontSize: 12, color: d.color }}>{d.label}</span><Avatar member={w} size={22} /></span>
+                  </button>);
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/* ------------------------------ INBOX ------------------------------ */
+export function useInbox(ctx) {
+  const { tasks, updates, members, me } = ctx;
+  return useMemo(() => {
+    if (!me) return [];
+    const items = [];
+    const mention = new RegExp('@' + firstName(me).replace(/[^\w]/g, ''), 'i');
+    const mineIds = new Set(tasks.filter((t) => t.assignee_id === me.id || t.requester_id === me.id || t.created_by === me.id).map((t) => t.id));
+    updates.forEach((u) => {
+      if (u.member_id === me.id) return;
+      if (!mineIds.has(u.task_id) && !mention.test(u.body)) return;
+      const t = tasks.find((x) => x.id === u.task_id); if (!t) return;
+      items.push({ id: 'u' + u.id, at: u.created_at, who: members.find((m) => m.id === u.member_id), text: (mention.test(u.body) ? 'mentioned you: ' : 'posted: ') + u.body, task: t });
+    });
+    tasks.forEach((t) => {
+      if (t.assignee_id === me.id && t.created_by && t.created_by !== me.id) items.push({ id: 'a' + t.id, at: t.created_at, who: members.find((m) => m.id === t.created_by), text: 'assigned you a task', task: t });
+      if (t.status === 'done' && t.completed_at && t.requester_id === me.id && t.assignee_id && t.assignee_id !== me.id) items.push({ id: 'd' + t.id, at: t.completed_at, who: members.find((m) => m.id === t.assignee_id), text: 'finished it', task: t });
+    });
+    return items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 80);
+  }, [tasks, updates, members, me]);
+}
+
+export function Inbox({ items, lastRead, markRead, openTask }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 780 }}>
+      <header className="row" style={{ justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><h1>Inbox</h1><span className="sub">Mentions, new assignments and finished work on your tasks</span></div>
+        <button className="btn sm" onClick={markRead}>Mark all read</button>
+      </header>
+      {items.length === 0 ? <div className="empty">All quiet. When someone updates your tasks, it shows up here.</div> : (
+        <div className="card" style={{ padding: 0, gap: 0 }}>
+          {items.map((i) => { const unread = i.at > lastRead;
+            return (
+              <button key={i.id} className="listbtn" style={{ margin: 0, width: '100%', padding: '14px 16px', borderRadius: 0, borderBottom: '1px solid #1A1D24' }} onClick={() => openTask(i.task.id, 'thread')}>
+                <span className="dot" style={{ width: 8, height: 8, background: unread ? '#FF6B6B' : 'transparent' }} />
+                <Avatar member={i.who} size={32} />
+                <span className="two"><span style={{ fontSize: 14, fontWeight: unread ? 600 : 400, whiteSpace: 'pre-wrap' }}><b>{i.who ? i.who.name : 'Someone'}</b> {i.text}</span><small>{i.task.title}</small></span>
+                <span className="sub" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{ago(i.at)}</span>
+              </button>);
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------ SETTINGS ------------------------------ */
+export function Settings({ ctx, actions, state }) {
+  const { businesses, members, me, workspace } = ctx;
+  const owner = me.role === 'owner';
+  const [bizDraft, setBizDraft] = useState('');
+  const [p, setP] = useState({ name: '', email: '' });
+  const fileRef = useRef(null);
+
+  const download = () => {
+    const blob = new Blob([actions.exportJson()], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'empire-hq-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+  };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 820 }}>
+      <h1>Settings</h1>
+
+      <section className="card">
+        <h2>Workspace</h2>
+        <label className="field">Name{owner ? <EditText className="input" value={workspace.name} onCommit={(v) => v.trim() && actions.renameWorkspace(v.trim())} /> : <span>{workspace.name}</span>}</label>
+        <label className="field">Your name<EditText className="input" value={me.name} onCommit={(v) => v.trim() && actions.updateMember(me.id, { name: v.trim() })} /></label>
+        <span className="sub">Mode: {isCloud ? 'Synced — signed in as ' + (state.session ? state.session.user.email : '') : 'This device only (data is saved in this browser). Connect Supabase to sync with your phone.'}</span>
+      </section>
+
+      <section className="card">
+        <div className="row" style={{ justifyContent: 'space-between' }}><h2>Businesses</h2><span className="sub">{businesses.length} total</span></div>
+        {businesses.map((b) => (
+          <div key={b.id} className="setrow">
+            <span className="sq" style={{ width: 12, height: 12, background: b.color }} />
+            {owner ? <EditText className="input" value={b.name} ariaLabel="Business name" onCommit={(v) => v.trim() && actions.updateBusiness(b.id, { name: v.trim() })} /> : <span style={{ flex: 1 }}>{b.name}</span>}
+            {owner && <div className="swatches">{COLORS.map((c) => <button key={c} aria-label={'Colour ' + c} className={'swatch' + (b.color === c ? ' on' : '')} style={{ background: c }} onClick={() => actions.updateBusiness(b.id, { color: c })} />)}</div>}
+            {owner && <ConfirmButton label="Remove" confirmLabel="Tap again (tasks stay)" onConfirm={() => actions.deleteBusiness(b.id)} />}
+          </div>
+        ))}
+        {owner && (
+          <label className="row" style={{ flexWrap: 'nowrap' }}><span className="sr">New business</span>
+            <input className="input" value={bizDraft} placeholder="Add a business…" onChange={(e) => setBizDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && bizDraft.trim()) { actions.addBusiness(bizDraft.trim()); setBizDraft(''); } }} />
+            <button className="btn sm" onClick={() => { if (bizDraft.trim()) { actions.addBusiness(bizDraft.trim()); setBizDraft(''); } }}>Add</button>
+          </label>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="row" style={{ justifyContent: 'space-between' }}><h2>People</h2><span className="sub">{members.length} total</span></div>
+        {members.map((m) => (
+          <div key={m.id} className="setrow">
+            <Avatar member={m} size={28} />
+            {owner || m.id === me.id ? <EditText className="input" value={m.name} ariaLabel="Name" onCommit={(v) => v.trim() && actions.updateMember(m.id, { name: v.trim() })} /> : <span style={{ flex: 1 }}>{m.name}</span>}
+            <span className="sub" style={{ minWidth: 150, fontSize: 12 }}>{m.role === 'owner' ? 'Owner' : m.user_id ? 'Joined · ' + m.email : m.email ? 'Invited · ' + m.email : 'Not invited'}</span>
+            {owner && <div className="swatches">{PERSON_COLORS.slice(0, 6).map((c) => <button key={c} aria-label={'Colour ' + c} className={'swatch' + (m.color === c ? ' on' : '')} style={{ background: c }} onClick={() => actions.updateMember(m.id, { color: c })} />)}</div>}
+            {owner && m.id !== me.id && <ConfirmButton label="Remove" confirmLabel="Tap again to remove" onConfirm={() => actions.removeMember(m.id)} />}
+          </div>
+        ))}
+        {owner && (
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <input className="input" style={{ flex: '1 1 160px' }} aria-label="Name" placeholder="Name" value={p.name} onChange={(e) => setP({ ...p, name: e.target.value })} />
+            <input className="input" style={{ flex: '2 1 220px' }} aria-label="Email" placeholder={isCloud ? 'Their email (they sign in with it)' : 'Email (optional)'} value={p.email} onChange={(e) => setP({ ...p, email: e.target.value })} />
+            <button className="btn sm" onClick={() => { if (p.name.trim()) { actions.addMember({ name: p.name.trim(), email: p.email }); setP({ name: '', email: '' }); } }}>Add person</button>
+          </div>
+        )}
+        {isCloud && owner && <span className="sub" style={{ fontSize: 12 }}>Send them the app link. When they sign in with that email, they join automatically and see all tasks here.</span>}
+      </section>
+
+      <section className="card">
+        <h2>Claude</h2>
+        <span className="sub" style={{ lineHeight: 1.6 }}>"Write with Claude" opens your own Claude account with the full task filled in, so there is no API cost. Agent mode — Claude doing a step for you and updating the task here — needs the HQ connector, which is the next phase.</span>
+      </section>
+
+      <section className="card">
+        <h2>Backup</h2>
+        <div className="row">
+          <button className="btn sm" onClick={download}>Download backup (.json)</button>
+          {!isCloud && <><button className="btn sm" onClick={() => fileRef.current && fileRef.current.click()}>Restore from backup</button>
+            <input ref={fileRef} type="file" accept="application/json" hidden onChange={async (e) => { const f = e.target.files[0]; if (!f) return; try { actions.importLocal(await f.text()); } catch (err) { window.console.error(err); } }} /></>}
+          {isCloud && <button className="btn sm danger" onClick={actions.signOut}>Sign out</button>}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------ COMMAND PALETTE ------------------------------ */
+export function Palette({ ctx, actions, onClose, openTask, go }) {
+  const [q, setQ] = useState('');
+  const [i, setI] = useState(0);
+  const items = useMemo(() => {
+    const list = [];
+    const s = q.trim().toLowerCase();
+    if (s) list.push({ key: 'new', label: '+ Create task: ' + q.trim(), run: () => {
+      const p = parseQuickAdd(q, ctx.businesses, ctx.members, { assignee_id: ctx.me.id, business_id: null });
+      const id = actions.addTask({ ...p, title: p.title || 'New task' }); openTask(id);
+    } });
+    ctx.tasks.filter((t) => !s || t.title.toLowerCase().includes(s) || (t.next_step || '').toLowerCase().includes(s)).sort(byScore).slice(0, 8)
+      .forEach((t) => { const b = ctx.businesses.find((x) => x.id === t.business_id); list.push({ key: t.id, label: t.title, sub: b ? b.name : '', color: b ? b.color : '#4A4F5C', done: t.status === 'done', run: () => openTask(t.id) }); });
+    [['home', 'Go to Home'], ['tasks', 'Go to Tasks'], ['board', 'Go to Board'], ['inbox', 'Go to Inbox'], ['settings', 'Go to Settings']]
+      .filter(([, l]) => !s || l.toLowerCase().includes(s)).forEach(([v, l]) => list.push({ key: 'go' + v, label: l, run: () => go(v) }));
+    return list;
+  }, [q, ctx, actions, openTask, go]);
+  const pick = (it) => { if (!it) return; it.run(); onClose(); };
+  return (
+    <div className="overlay" onMouseDown={onClose}>
+      <div className="palette" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Search and quick add">
+        <input autoFocus value={q} placeholder="Search tasks, or type a new one…" onChange={(e) => { setQ(e.target.value); setI(0); }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => Math.min(x + 1, items.length - 1)); }
+            if (e.key === 'ArrowUp') { e.preventDefault(); setI((x) => Math.max(x - 1, 0)); }
+            if (e.key === 'Enter') pick(items[i]);
+            if (e.key === 'Escape') onClose();
+          }} />
+        <div style={{ maxHeight: '50vh', overflowY: 'auto', padding: '6px 0' }}>
+          {items.map((it, k) => (
+            <button key={it.key} className={'item' + (k === i ? ' on' : '')} onMouseEnter={() => setI(k)} onClick={() => pick(it)}>
+              {it.color ? <span className="sq" style={{ background: it.color }} /> : <span style={{ width: 8 }} />}
+              <span style={{ flex: 1, textDecoration: it.done ? 'line-through' : 'none', color: it.done ? '#8A8F98' : '#ECEDEE' }}>{it.label}</span>
+              {it.sub && <span className="sub" style={{ fontSize: 12 }}>{it.sub}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

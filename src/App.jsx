@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useStore, isCloud } from './store.js';
 import { Home, Tasks, Board, Inbox, Settings, Palette, useInbox, bizStats } from './views.jsx';
 import { Avatar } from './TaskCard.jsx';
+import GstView, { defaultProfile } from './GstView.jsx';
 import { ls } from './logic.js';
 
+const titleCase = (t) => t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 const STARTER_BUSINESSES = ['Deepanshu Empire', 'Loud Cousin', 'Sanskriti The Antique', 'Bad Taste', 'Nymble', 'College / WIE'];
 
 export default function App() {
@@ -96,6 +98,11 @@ function Shell({ state, actions }) {
   }, []);
   const openTask = useCallback((id, tab = 'overview') => { setView('tasks'); setBiz('all'); setOpenId(id); setOpenTab(tab); }, []);
   const setOpen = (id, tab) => { setOpenId(id); setOpenTab(tab || 'overview'); };
+  const addGstTask = (c) => {
+    const prof = { ...defaultProfile(ctx), ...(state.gstProfile || {}) };
+    const biz = state.businesses.find((b) => /empire/i.test(b.name) && prof.business_ids.includes(b.id)) || state.businesses.find((b) => prof.business_ids.includes(b.id));
+    actions.addTask({ title: c.label, business_id: biz ? biz.id : null, priority: c.optional ? 'P3' : 'P1', due_date: c.due, next_step: c.what, status: 'next' });
+  };
   const markRead = () => { const t = new Date().toISOString(); ls.set(readKey, t); setLastRead(t); };
 
   useEffect(() => {
@@ -122,6 +129,14 @@ function Shell({ state, actions }) {
             </button>
           ))}
         </div>
+        {state.me.role === 'owner' && (
+          <div className="navlist">
+            <div className="label"><span>Money</span></div>
+            <button className={'nav' + (view === 'gst' ? ' on' : '')} onClick={() => go('gst')}>
+              <span className="ic">₹</span><span className="grow">{(state.gstProfile && state.gstProfile.trade_name) ? titleCase(state.gstProfile.trade_name) + ' · GST' : 'GST manager'}</span>
+            </button>
+          </div>
+        )}
         <div className="navlist">
           <div className="label"><span>Businesses</span><button onClick={() => go('settings')}>Edit</button></div>
           {state.businesses.map((b) => { const s = bizStats(b, state.tasks);
@@ -147,6 +162,7 @@ function Shell({ state, actions }) {
           {view === 'board' && <Board ctx={ctx} actions={actions} biz={biz} openTask={openTask} />}
           {view === 'inbox' && <Inbox items={inbox} lastRead={lastRead} markRead={markRead} openTask={openTask} />}
           {view === 'settings' && <Settings ctx={ctx} actions={actions} state={state} />}
+          {view === 'gst' && state.me.role === 'owner' && <GstView ctx={ctx} actions={actions} state={state} addTask={addGstTask} />}
         </div>
       </main>
 

@@ -37,6 +37,7 @@ export function Home({ ctx, actions, go, openTask }) {
         </div>
         <div className="row">
           {open.length > 0 && <a className="btn violet" href={claudeUrl(planPrompt(open, ctx))} target="_blank" rel="noopener noreferrer">✦ Plan my day with Claude</a>}
+          {me.role === 'owner' && <button className="btn" onClick={() => go('gst')}>₹ GST</button>}
           <button className="btn" onClick={() => go('settings')} aria-label="Settings">⚙</button>
         </div>
       </header>
@@ -371,7 +372,7 @@ export function Palette({ ctx, actions, onClose, openTask, go }) {
     } });
     ctx.tasks.filter((t) => !s || t.title.toLowerCase().includes(s) || (t.next_step || '').toLowerCase().includes(s)).sort(byScore).slice(0, 8)
       .forEach((t) => { const b = ctx.businesses.find((x) => x.id === t.business_id); list.push({ key: t.id, label: t.title, sub: b ? b.name : '', color: b ? b.color : '#4A4F5C', done: t.status === 'done', run: () => openTask(t.id) }); });
-    [['home', 'Go to Home'], ['tasks', 'Go to Tasks'], ['board', 'Go to Board'], ['inbox', 'Go to Inbox'], ['settings', 'Go to Settings']]
+    [['home', 'Go to Home'], ['tasks', 'Go to Tasks'], ['board', 'Go to Board'], ['inbox', 'Go to Inbox'], ['settings', 'Go to Settings'], ...(ctx.me.role === 'owner' ? [['gst', 'Go to GST manager']] : [])]
       .filter(([, l]) => !s || l.toLowerCase().includes(s)).forEach(([v, l]) => list.push({ key: 'go' + v, label: l, run: () => go(v) }));
     return list;
   }, [q, ctx, actions, openTask, go]);

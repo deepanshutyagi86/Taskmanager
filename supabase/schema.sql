@@ -225,10 +225,120 @@ create policy "updates delete" on public.task_updates for delete to authenticate
   );
 
 -- ---------------------------------------------------------------
+-- GST manager (owner only: your money stays private from team members)
+-- ---------------------------------------------------------------
+create table if not exists public.gst_profile (
+  workspace_id uuid primary key references public.workspaces (id) on delete cascade,
+  legal_name text not null default '',
+  trade_name text not null default '',
+  gstin text not null default '',
+  state_code text not null default '09',
+  reg_type text not null default 'regular' check (reg_type in ('regular', 'composition')),
+  filing text not null default 'qrmp' check (filing in ('qrmp', 'monthly')),
+  liability_date date,
+  udyam text not null default '',
+  lut_arn text not null default '',
+  lut_fy text not null default '',
+  exports boolean not null default false,
+  invoice_prefix text not null default 'DE/',
+  business_ids uuid[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.gst_entries (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.workspaces (id) on delete cascade,
+  kind text not null check (kind in ('sale', 'credit_note', 'debit_note', 'purchase', 'expense', 'import_service', 'rcm', 'tcs')),
+  doc_date date not null,
+  doc_no text not null default '',
+  party_name text not null default '',
+  party_gstin text not null default '',
+  party_state text not null default '09',
+  supply_type text not null default 'b2c' check (supply_type in ('b2b', 'b2c', 'export')),
+  with_lut boolean not null default true,
+  business_id uuid references public.businesses (id) on delete set null,
+  description text not null default '',
+  sac_hsn text not null default '',
+  taxable numeric(14, 2) not null default 0,
+  rate numeric(5, 2) not null default 18,
+  igst numeric(14, 2) not null default 0,
+  cgst numeric(14, 2) not null default 0,
+  sgst numeric(14, 2) not null default 0,
+  itc text not null default 'eligible' check (itc in ('eligible', 'ineligible', 'na')),
+  in_2b boolean not null default false,
+  paid boolean not null default false,
+  paid_on date,
+  attachment_path text,
+  attachment_name text,
+  notes text not null default '',
+  created_by uuid references public.workspace_members (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.gst_filings (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null references public.workspaces (id) on delete cascade,
+  form text not null,
+  period text not null,
+  filed_on date,
+  arn text not null default '',
+  amount numeric(14, 2) not null default 0,
+  created_at timestamptz not null default now(),
+  unique (workspace_id, form, period)
+);
+
+create index if not exists gst_entries_ws_date_idx on public.gst_entries (workspace_id, doc_date desc);
+create index if not exists gst_entries_business_idx on public.gst_entries (business_id);
+create index if not exists gst_entries_created_by_idx on public.gst_entries (created_by);
+
+alter table public.gst_profile enable row level security;
+alter table public.gst_entries enable row level security;
+alter table public.gst_filings enable row level security;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['gst_profile', 'gst_entries', 'gst_filings'] loop
+    execute format('drop policy if exists "owner all" on public.%I', t);
+    execute format('create policy "owner all" on public.%I for all to authenticated using (private.is_owner(workspace_id)) with check (private.is_owner(workspace_id))', t);
+  end loop;
+end $$;
+
+-- Bill files: private storage bucket, folder = workspace id, owner only
+insert into storage.buckets (id, name, public) values ('gst-bills', 'gst-bills', false) on conflict (id) do nothing;
+
+create or replace function private.owns_bill_path(object_name text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.workspaces w
+    where w.id::text = split_part(object_name, '/', 1) and w.owner_id = (select auth.uid())
+  );
+$$;
+revoke all on function private.owns_bill_path(text) from public;
+grant execute on function private.owns_bill_path(text) to authenticated;
+
+drop policy if exists "gst bills select" on storage.objects;
+create policy "gst bills select" on storage.objects for select to authenticated
+  using (bucket_id = 'gst-bills' and private.owns_bill_path(name));
+drop policy if exists "gst bills insert" on storage.objects;
+create policy "gst bills insert" on storage.objects for insert to authenticated
+  with check (bucket_id = 'gst-bills' and private.owns_bill_path(name));
+drop policy if exists "gst bills update" on storage.objects;
+create policy "gst bills update" on storage.objects for update to authenticated
+  using (bucket_id = 'gst-bills' and private.owns_bill_path(name))
+  with check (bucket_id = 'gst-bills' and private.owns_bill_path(name));
+drop policy if exists "gst bills delete" on storage.objects;
+create policy "gst bills delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'gst-bills' and private.owns_bill_path(name));
+
+-- ---------------------------------------------------------------
 -- API access (new tables are not exposed by default) — signed-in users only
 -- ---------------------------------------------------------------
-revoke all on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates from anon;
-grant select, insert, update, delete on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates to authenticated;
+revoke all on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates,
+  public.gst_profile, public.gst_entries, public.gst_filings from anon;
+grant select, insert, update, delete on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates,
+  public.gst_profile, public.gst_entries, public.gst_filings to authenticated;
 
 -- ---------------------------------------------------------------
 -- Realtime (live sync between phone and laptop)
@@ -236,7 +346,7 @@ grant select, insert, update, delete on public.workspaces, public.workspace_memb
 do $$
 declare t text;
 begin
-  foreach t in array array['workspace_members', 'businesses', 'tasks', 'task_updates'] loop
+  foreach t in array array['workspace_members', 'businesses', 'tasks', 'task_updates', 'gst_entries', 'gst_filings'] loop
     if not exists (
       select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
     ) then

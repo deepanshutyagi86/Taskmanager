@@ -24,6 +24,8 @@ empire-hq/
 │   ├── TaskCard.jsx
 │   ├── store.js
 │   ├── logic.js
+│   ├── gst.js
+│   ├── GstView.jsx
 │   └── styles.css
 └── supabase/
     └── schema.sql
@@ -81,6 +83,20 @@ Words: `today`, `tomorrow`, `next week`, weekday names, `p1`–`p4`, `@name`, `#
 "Write it in Claude" opens your own Claude account with the whole task filled in (business, people, steps, notes, updates), so there is no API cost. Paste the draft back, then "Open in Gmail" / "Open WhatsApp" fills in the message for you, and "Save to thread" keeps a record on the task.
 
 Next phase: an HQ connector (a small MCP server on your domain) added to your Claude account as a custom connector, so Claude can read a task, do the step (e.g. draft the Gmail), tick it off and post an update here.
+
+## GST manager (owner only)
+
+Left sidebar → **Money → Deepanshu Empire · GST**. Only the workspace owner can see it. Team members never see your bills or tax numbers.
+
+- **Setup:** GSTIN, Regular/QRMP, liable-from date, Udyam, LUT, and which businesses are under this GSTIN. Never put your GST portal password here.
+- **Bills & invoices:** add sale invoices, purchase bills, expenses without GST, foreign software (reverse charge), credit/debit notes and marketplace TCS. Attach the photo/PDF of each bill. Tax is split automatically (same state → CGST + SGST, other state → IGST). "Read with Claude" fills the form from a bill photo using your own Claude account.
+- **Overview:** GST on sales, input credit, reverse charge, estimated cash to pay (credit used in the legal order), upcoming due dates and risk checks.
+- **Returns:** GSTR-1 and GSTR-3B figures for the quarter or month, plus "Mark as filed" with the ARN.
+- **Due dates:** PMT-06, IFF, GSTR-1, GSTR-3B, GSTR-9 and LUT for your state, each with a "+ Task" button.
+- **Rules:** plain-language do's and don'ts.
+- **Download CSV for CA** from Bills & invoices.
+
+The schema creates a private storage bucket `gst-bills` for the bill files. Figures are estimates from what you enter; the GST portal and your CA are the final word.
 
 ## Backup
 

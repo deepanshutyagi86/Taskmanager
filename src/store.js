@@ -5,14 +5,15 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { uid, COLORS, PERSON_COLORS } from './logic.js';
 
-const URL = import.meta.env.VITE_SUPABASE_URL;
+const SUPA_URL = import.meta.env.VITE_SUPABASE_URL;
 const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-export const isCloud = Boolean(URL && KEY);
-export const supabase = isCloud ? createClient(URL, KEY) : null;
+export const isCloud = Boolean(SUPA_URL && KEY);
+export const supabase = isCloud ? createClient(SUPA_URL, KEY) : null;
 
 const LOCAL_KEY = 'empirehq:local:v1';
-const TABLE = { tasks: 'tasks', updates: 'task_updates', businesses: 'businesses', members: 'workspace_members' };
-const EMPTY = { workspace: null, me: null, members: [], businesses: [], tasks: [], updates: [] };
+const TABLE = { tasks: 'tasks', updates: 'task_updates', businesses: 'businesses', members: 'workspace_members', gstEntries: 'gst_entries', gstFilings: 'gst_filings' };
+const BILL_BUCKET = 'gst-bills';
+const EMPTY = { workspace: null, me: null, members: [], businesses: [], tasks: [], updates: [], gstProfile: null, gstEntries: [], gstFilings: [] };
 const now = () => new Date().toISOString();
 
 function readLocal() {
@@ -49,10 +50,20 @@ export function useStore() {
     ]);
     const bad = [ws, members, businesses, tasks, updates].find((r) => r.error);
     if (bad) return setState((s) => ({ ...s, phase: 'error', error: bad.error.message }));
+    const meRow = members.data.find((m) => m.user_id === userId);
+    let gst = { gstProfile: null, gstEntries: [], gstFilings: [] };
+    if (ws.data.owner_id === userId) {
+      const [gp, ge, gf] = await Promise.all([
+        supabase.from('gst_profile').select('*').eq('workspace_id', wsId).maybeSingle(),
+        supabase.from('gst_entries').select('*').eq('workspace_id', wsId).order('doc_date', { ascending: false }),
+        supabase.from('gst_filings').select('*').eq('workspace_id', wsId)
+      ]);
+      gst = { gstProfile: gp.data || null, gstEntries: ge.data || [], gstFilings: gf.data || [] };
+    }
     setState((s) => ({
       ...s, session, phase: 'ready', error: null,
       workspace: ws.data, members: members.data, businesses: businesses.data, tasks: tasks.data,
-      updates: updates.data.reverse(), me: members.data.find((m) => m.user_id === userId)
+      updates: updates.data.reverse(), me: meRow, ...gst
     }));
     subscribe(wsId);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -93,8 +104,8 @@ export function useStore() {
   // Save local mode on every change.
   useEffect(() => {
     if (!isCloud && state.phase === 'ready') {
-      const { workspace, me, members, businesses, tasks, updates } = state;
-      writeLocal({ workspace, me, members, businesses, tasks, updates });
+      const { workspace, me, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings } = state;
+      writeLocal({ workspace, me, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings });
     }
   }, [state]);
 
@@ -200,6 +211,52 @@ export function useStore() {
       if (isCloud) supabase.from('workspaces').update({ name }).eq('id', ws().id).then(() => {});
     },
 
+    // ---------- GST (owner only) ----------
+    async saveGstProfile(patch) {
+      const row = { ...(ref.current.gstProfile || {}), ...patch, workspace_id: ws().id, updated_at: now() };
+      setState((s) => ({ ...s, gstProfile: row }));
+      if (isCloud) {
+        const res = await supabase.from('gst_profile').upsert(row);
+        if (res.error) setState((s) => ({ ...s, notice: 'Could not save GST setup: ' + res.error.message }));
+      }
+    },
+    addGstEntry(fields) {
+      const row = { id: uid(), workspace_id: ws().id, created_by: me().id, created_at: now(), updated_at: now(), ...fields };
+      write('gstEntries', 'insert', row);
+      return row.id;
+    },
+    updateGstEntry(id, patch) { write('gstEntries', 'update', { id, ...patch, updated_at: now() }); },
+    async deleteGstEntry(id) {
+      const e = ref.current.gstEntries.find((x) => x.id === id);
+      write('gstEntries', 'delete', { id });
+      if (e && e.attachment_path) await removeBill(e.attachment_path);
+    },
+    setFiling({ form, period, filed_on, arn, amount }) {
+      const existing = ref.current.gstFilings.find((f) => f.form === form && f.period === period);
+      if (existing) write('gstFilings', 'update', { id: existing.id, filed_on, arn, amount });
+      else write('gstFilings', 'insert', { id: uid(), workspace_id: ws().id, form, period, filed_on, arn: arn || '', amount: amount || 0, created_at: now() });
+    },
+    removeFiling(id) { write('gstFilings', 'delete', { id }); },
+    async uploadBill(entryId, file) {
+      const safe = file.name.replace(/[^\w.\-]+/g, '_').slice(-80);
+      const path = ws().id + '/' + entryId + '/' + Date.now() + '-' + safe;
+      if (isCloud) {
+        const { error } = await supabase.storage.from(BILL_BUCKET).upload(path, file, { upsert: true, contentType: file.type || undefined });
+        if (error) { setState((s) => ({ ...s, notice: 'Upload failed: ' + error.message })); return null; }
+      } else {
+        await idbPut(path, file);
+      }
+      const old = ref.current.gstEntries.find((x) => x.id === entryId);
+      if (old && old.attachment_path && old.attachment_path !== path) removeBill(old.attachment_path);
+      write('gstEntries', 'update', { id: entryId, attachment_path: path, attachment_name: file.name, updated_at: now() });
+      return path;
+    },
+    async billUrl(path) {
+      if (!path) return null;
+      if (isCloud) { const { data } = await supabase.storage.from(BILL_BUCKET).createSignedUrl(path, 600); return data ? data.signedUrl : null; }
+      const blob = await idbGet(path); return blob ? URL.createObjectURL(blob) : null;
+    },
+
     // auth (cloud only)
     signInEmail: (email) => supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } }),
     signInGoogle: () => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }),
@@ -207,16 +264,45 @@ export function useStore() {
 
     // backup (both modes)
     exportJson() {
-      const { workspace, members, businesses, tasks, updates } = ref.current;
-      return JSON.stringify({ app: 'empire-hq', version: 1, exported_at: now(), workspace, members, businesses, tasks, updates }, null, 2);
+      const { workspace, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings } = ref.current;
+      return JSON.stringify({ app: 'empire-hq', version: 2, exported_at: now(), workspace, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings }, null, 2);
     },
     importLocal(json) {
       const d = JSON.parse(json);
       if (isCloud || !d.workspace) throw new Error('Import works in this-device mode only.');
       const meRow = d.members.find((m) => m.role === 'owner') || d.members[0];
-      setState((s) => ({ ...s, phase: 'ready', workspace: d.workspace, me: meRow, members: d.members, businesses: d.businesses, tasks: d.tasks, updates: d.updates }));
+      setState((s) => ({ ...s, phase: 'ready', workspace: d.workspace, me: meRow, members: d.members, businesses: d.businesses, tasks: d.tasks, updates: d.updates,
+        gstProfile: d.gstProfile || null, gstEntries: d.gstEntries || [], gstFilings: d.gstFilings || [] }));
     }
   };
 
   return { state, actions };
 }
+
+// ---------- bill files ----------
+async function removeBill(path) {
+  try {
+    if (isCloud) await supabase.storage.from(BILL_BUCKET).remove([path]);
+    else await idbDel(path);
+  } catch { /* ignore */ }
+}
+
+// Tiny IndexedDB store for bill files in this-device mode (localStorage is too small for files).
+function idb() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open('empirehq-files', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('files');
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function idbOp(mode, fn) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('files', mode); const st = tx.objectStore('files'); const req = fn(st);
+    tx.oncomplete = () => resolve(req && req.result); tx.onerror = () => reject(tx.error);
+  });
+}
+const idbPut = (k, v) => idbOp('readwrite', (s) => s.put(v, k));
+const idbGet = (k) => idbOp('readonly', (s) => s.get(k));
+const idbDel = (k) => idbOp('readwrite', (s) => s.delete(k));

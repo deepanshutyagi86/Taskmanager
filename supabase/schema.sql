@@ -339,6 +339,10 @@ revoke all on public.workspaces, public.workspace_members, public.businesses, pu
   public.gst_profile, public.gst_entries, public.gst_filings from anon;
 grant select, insert, update, delete on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates,
   public.gst_profile, public.gst_entries, public.gst_filings to authenticated;
+-- The Claude connector (api/mcp.js) runs on the server with the secret key (service_role).
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.workspaces, public.workspace_members, public.businesses, public.tasks, public.task_updates,
+  public.gst_profile, public.gst_entries, public.gst_filings to service_role;
 
 -- ---------------------------------------------------------------
 -- Realtime (live sync between phone and laptop)

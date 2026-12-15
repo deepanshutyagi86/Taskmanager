@@ -9,6 +9,9 @@ Put the files in exactly these places:
 ```
 empire-hq/
 ├── index.html
+├── api/
+│   ├── mcp.js            (Claude connector)
+│   └── _lib/tools.js
 ├── package.json
 ├── package-lock.json
 ├── vite.config.js
@@ -29,7 +32,8 @@ empire-hq/
 │   ├── GstView.jsx
 │   └── styles.css
 └── supabase/
-    └── schema.sql
+    ├── schema.sql
+    └── connector.sql
 ```
 
 ## Two modes (check which one you're in)
@@ -88,7 +92,34 @@ Words: `today`, `tomorrow`, `next week`, weekday names, `p1`–`p4`, `@name`, `#
 
 "Write it in Claude" opens your own Claude account with the whole task filled in (business, people, steps, notes, updates), so there is no API cost. Paste the draft back, then "Open in Gmail" / "Open WhatsApp" fills in the message for you, and "Save to thread" keeps a record on the task.
 
-Next phase: an HQ connector (a small MCP server on your domain) added to your Claude account as a custom connector, so Claude can read a task, do the step (e.g. draft the Gmail), tick it off and post an update here.
+## Connect Claude (Empire HQ connector)
+
+`api/mcp.js` is a small connector (an MCP server) that runs on Vercel next to the app at `https://hq.deepanshutyagi.live/api/mcp`. Added to your Claude account as a custom connector, it lets Claude (in chat, on your phone, or in Duet) read and change your HQ:
+
+- **Tasks:** next move, list and filter, open a task with its thread, create, update (business, person, due, priority, status, next step, notes, steps), tick a step, post an update, delete (asks you first), recent activity, businesses and people.
+- **GST (owner):** period summary and cash to pay, list entries, add a bill or invoice, due dates, mark a return filed.
+
+Everything Claude changes leaves a line in the task's thread starting with **✦ Claude**, posted under your name, and shows up live in the app.
+
+### Set it up (once, about 10 minutes)
+
+1. **Supabase → SQL Editor → New query:** paste `supabase/connector.sql`, press **Run**.
+2. **Supabase → Project Settings → API Keys → Secret keys:** create (or reveal) a secret key `sb_secret_…` and copy it. This key can read everything, so it only ever goes into Vercel, never into the app or a VITE_ variable.
+3. **Make a connector password** in Terminal: `openssl rand -hex 32`, then copy the result.
+4. **Vercel → taskmanager → Settings → Environment Variables**, add for Production:
+   - `SUPABASE_SECRET_KEY` = the secret key (tick **Sensitive**)
+   - `HQ_MCP_TOKEN` = the password from step 3 (tick **Sensitive**)
+   - `HQ_OWNER_EMAIL` = the email you sign in to HQ with
+5. **Push and redeploy** (`git add . && git commit -m "Claude connector" && git push`).
+6. **Claude → Settings (Customize) → Connectors → Add custom connector:**
+   - Name: `Empire HQ`
+   - URL: `https://hq.deepanshutyagi.live/api/mcp?key=YOUR_HQ_MCP_TOKEN`
+   - (If the form has a "Request headers" option you can instead use the plain URL and add the header `Authorization: Bearer YOUR_HQ_MCP_TOKEN`.)
+7. In a chat, open the **+** / tools menu and make sure **Empire HQ** is on. Try: *"What's my next move?"*
+
+**Keep the URL with the key private**: anyone with it can change your HQ. If it leaks, change `HQ_MCP_TOKEN` in Vercel, redeploy, and update the connector URL.
+
+The connector only works on the HQ owned by `HQ_OWNER_EMAIL`, and dates use India time.
 
 ## GST manager (owner only)
 

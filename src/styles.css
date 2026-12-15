@@ -181,3 +181,23 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
   .mobile-biz { display: flex !important; }
 }
 .mobile-biz { display: none; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+
+/* dialog + account menu + banners */
+.dialog { width: 100%; max-width: 620px; background: var(--card); border: 1px solid var(--line-2); border-radius: 18px; padding: 22px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.55); max-height: 86vh; overflow-y: auto; }
+.input.big { height: 48px; font-size: 16px; }
+.menu { position: absolute; left: 8px; right: 8px; bottom: 64px; background: var(--card); border: 1px solid var(--line-2); border-radius: 12px; padding: 6px; display: flex; flex-direction: column; box-shadow: 0 16px 40px rgba(0,0,0,.5); z-index: 20; }
+.menu button, .menu a { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; text-decoration: none; }
+.menu button:hover { background: #1B1E26; }
+.menu .who { padding: 8px 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; display: flex; flex-direction: column; gap: 2px; }
+.syncbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; border: 1px solid #5C4A1A; background: #1A150A; color: #FFD58A; font-size: 13px; line-height: 1.5; }
+.checklist { display: flex; flex-direction: column; gap: 4px; }
+.checkrow { display: flex; align-items: center; gap: 12px; padding: 8px; margin: 0 -8px; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; width: calc(100% + 16px); }
+.checkrow:hover { background: #1B1E26; }
+.tick { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #4A4F5C; display: grid; place-items: center; font-size: 12px; font-weight: 800; flex: none; }
+.tick.on { background: var(--lime); border-color: var(--lime); color: var(--lime-ink); }
+.authtabs { display: flex; padding: 3px; background: var(--card-2); border: 1px solid var(--line); border-radius: 10px; }
+.authtabs button { flex: 1; height: 36px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; }
+.authtabs button.on { background: var(--line-2); color: #fff; }
+.divider { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: 12px; }
+.divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--lime); cursor: pointer; font-size: 13px; }

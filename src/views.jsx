@@ -7,7 +7,7 @@ const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good mor
 const firstName = (m) => (m ? m.name.split(' ')[0] : '');
 
 /* ------------------------------ HOME ------------------------------ */
-export function Home({ ctx, actions, go, openTask }) {
+export function Home({ ctx, actions, go, openTask, openNew, state }) {
   const { tasks, businesses, members, me } = ctx;
   const open = tasks.filter((t) => t.status !== 'done').sort(byScore);
   const mine = open.filter((t) => t.assignee_id === me.id);
@@ -42,9 +42,11 @@ export function Home({ ctx, actions, go, openTask }) {
         </div>
       </header>
 
+      <GettingStarted ctx={ctx} state={state} go={go} openNew={openNew} />
+
       {top ? <NextMove t={top} ctx={ctx} onDone={() => stepDone(top)} onOpen={() => openTask(top.id)} onSend={() => openTask(top.id, 'send')} />
         : <div className="hero"><span className="eyebrow">Your next move</span><span className="big">Nothing open. Add your first task.</span>
-          <div><button className="btn lime" onClick={() => go('tasks', { focus: true })}>+ Add a task</button></div></div>}
+          <div><button className="btn lime" onClick={() => openNew({})}>+ Add a task</button></div></div>}
 
       <div className="grid">
         <section className="card">
@@ -93,6 +95,38 @@ export function Home({ ctx, actions, go, openTask }) {
   );
 }
 
+function GettingStarted({ ctx, state, go, openNew }) {
+  const key = 'empirehq:guide-hidden:' + (ctx.me ? ctx.me.id : '');
+  const [hidden, setHidden] = useState(() => ls.get(key, '') === '1');
+  const owner = ctx.me.role === 'owner';
+  const steps = [
+    { done: ctx.businesses.length > 0, title: 'Check your businesses', sub: 'Rename, recolour or remove them in Settings', act: () => go('settings') },
+    { done: ctx.tasks.length > 0, title: 'Add your first task', sub: 'Tap "+ New task": name it, pick the business, set a due date', act: () => openNew({}) },
+    { done: ctx.tasks.some((t) => t.next_step), title: 'Give a task a first step', sub: 'The first step is what Home tells you to do next', act: () => go('tasks') },
+    ...(owner ? [{ done: ctx.members.length > 1, title: 'Add your team (optional)', sub: 'Settings → People: name + email, then assign them tasks', act: () => go('settings') }] : []),
+    ...(owner ? [{ done: Boolean(state && state.gstProfile), title: 'Set up GST (optional)', sub: 'Your GSTIN and which businesses are under it', act: () => go('gst') }] : [])
+  ];
+  const left = steps.filter((x) => !x.done).length;
+  if (hidden || left === 0) return null;
+  return (
+    <section className="card">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2>Getting started <span className="sub" style={{ fontWeight: 400 }}>· {steps.length - left} of {steps.length} done</span></h2>
+        <button className="btn sm ghost" onClick={() => { ls.set(key, '1'); setHidden(true); }}>Hide</button>
+      </div>
+      <div className="checklist">
+        {steps.map((x) => (
+          <button key={x.title} className="checkrow" onClick={x.act}>
+            <span className={'tick' + (x.done ? ' on' : '')}>{x.done ? '✓' : ''}</span>
+            <span className="two"><b style={x.done ? { color: '#8A8F98', textDecoration: 'line-through' } : null}>{x.title}</b><small>{x.sub}</small></span>
+            {!x.done && <span className="muted">→</span>}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function bizStats(b, tasks) {
   const ts = tasks.filter((t) => t.business_id === b.id);
   const open = ts.filter((t) => t.status !== 'done').sort(byScore);
@@ -128,7 +162,7 @@ function NextMove({ t, ctx, onDone, onOpen, onSend }) {
 }
 
 /* ------------------------------ TASKS ------------------------------ */
-export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, focusSignal }) {
+export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, focusSignal, openNew }) {
   const { tasks, businesses, members, me } = ctx;
   const [group, setGroup] = useState(() => ls.get('empirehq:group', 'business'));
   const [collapsed, setCollapsed] = useState({ done: true });
@@ -163,6 +197,7 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
           <h1>{current ? current.name : 'All tasks'}</h1>
           <span className="sub">{openT.length} open · ranked by priority score · click a task to open it</span>
         </div>
+        <button className="btn lime" onClick={() => openNew(biz !== 'all' ? { business_id: biz } : {})}>+ New task</button>
         <div className="seg" role="group" aria-label="Group by">
           {[['business', 'Business'], ['status', 'Status'], ['person', 'Person']].map(([k, l]) => <button key={k} className={group === k ? 'on' : ''} onClick={() => setGroup(k)}>{l}</button>)}
         </div>
@@ -176,12 +211,12 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
           <span className="sr">New task</span>
           <span className="plusbox">+</span>
           <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()}
-            placeholder={current ? `Add a task to ${current.name}…` : 'Add a task…  e.g.  Send invoice fri p1 @name #business'} />
+            placeholder={current ? `Quick add to ${current.name}…` : 'Quick add a task…'} />
           <button className={'btn sm' + (draft.trim() ? ' lime' : '')} onClick={add}>Add ↵</button>
         </label>
-        <div className="hints"><span>p1–p4</span><span>today · tomorrow · fri</span><span>@person</span><span>#business</span></div>
+        <div className="hints" style={{ fontFamily: 'inherit' }}>Quick add: type and press Enter. Optional shortcuts: <span>tomorrow</span><span>p1</span> (urgent) <span>@name</span> (assign) <span>#business</span></div>
       </div>
-      {groups.length === 0 && <div className="empty">No tasks here yet. Type one above and press Enter.</div>}
+      {groups.length === 0 && <div className="empty">No tasks here yet. Use "+ New task", or type one above and press Enter.</div>}
       {groups.map((g) => {
         const isCol = collapsed[g.key];
         return (
@@ -294,6 +329,7 @@ export function Settings({ ctx, actions, state }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 820 }}>
       <h1>Settings</h1>
+      <AccountCard state={state} actions={actions} me={me} />
 
       <section className="card">
         <h2>Workspace</h2>
@@ -352,35 +388,58 @@ export function Settings({ ctx, actions, state }) {
           <button className="btn sm" onClick={download}>Download backup (.json)</button>
           {!isCloud && <><button className="btn sm" onClick={() => fileRef.current && fileRef.current.click()}>Restore from backup</button>
             <input ref={fileRef} type="file" accept="application/json" hidden onChange={async (e) => { const f = e.target.files[0]; if (!f) return; try { actions.importLocal(await f.text()); } catch (err) { window.console.error(err); } }} /></>}
-          {isCloud && <button className="btn sm danger" onClick={actions.signOut}>Sign out</button>}
         </div>
       </section>
     </div>
   );
 }
 
+function AccountCard({ state, actions, me }) {
+  const [pw, setPw] = useState('');
+  const [msg, setMsg] = useState('');
+  if (!isCloud) {
+    return (
+      <section className="card">
+        <h2>Account</h2>
+        <span className="sub" style={{ lineHeight: 1.6 }}>Sync is off, so there's no login: this copy lives only in this browser. Once the database is connected, you'll sign in with email + password and see the same data on every device. Use "Download backup" below to move what you have.</span>
+      </section>
+    );
+  }
+  return (
+    <section className="card">
+      <h2>Account</h2>
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}><Avatar member={me} size={34} /><span className="two"><b>{me.name}</b><small>Signed in as {state.session ? state.session.user.email : ''}</small></span></span>
+        <button className="btn sm danger" style={{ border: '1px solid #5C2A2E' }} onClick={actions.signOut}>Sign out</button>
+      </div>
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <input className="input" type="password" autoComplete="new-password" aria-label="New password" placeholder="Set or change password (6+ characters)" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <button className="btn sm" disabled={pw.length < 6} onClick={async () => { const { error } = await actions.updatePassword(pw); setMsg(error ? error.message : 'Password saved.'); if (!error) setPw(''); }}>Save password</button>
+      </div>
+      {msg && <span className="sub" style={{ fontSize: 12 }}>{msg}</span>}
+    </section>
+  );
+}
+
 /* ------------------------------ COMMAND PALETTE ------------------------------ */
-export function Palette({ ctx, actions, onClose, openTask, go }) {
+export function Palette({ ctx, actions, onClose, openTask, go, openNew }) {
   const [q, setQ] = useState('');
   const [i, setI] = useState(0);
   const items = useMemo(() => {
     const list = [];
     const s = q.trim().toLowerCase();
-    if (s) list.push({ key: 'new', label: '+ Create task: ' + q.trim(), run: () => {
-      const p = parseQuickAdd(q, ctx.businesses, ctx.members, { assignee_id: ctx.me.id, business_id: null });
-      const id = actions.addTask({ ...p, title: p.title || 'New task' }); openTask(id);
-    } });
+    list.push({ key: 'new', label: s ? '+ New task: ' + q.trim() : '+ New task…', run: () => openNew({ title: q.trim() }) });
     ctx.tasks.filter((t) => !s || t.title.toLowerCase().includes(s) || (t.next_step || '').toLowerCase().includes(s)).sort(byScore).slice(0, 8)
       .forEach((t) => { const b = ctx.businesses.find((x) => x.id === t.business_id); list.push({ key: t.id, label: t.title, sub: b ? b.name : '', color: b ? b.color : '#4A4F5C', done: t.status === 'done', run: () => openTask(t.id) }); });
     [['home', 'Go to Home'], ['tasks', 'Go to Tasks'], ['board', 'Go to Board'], ['inbox', 'Go to Inbox'], ['settings', 'Go to Settings'], ...(ctx.me.role === 'owner' ? [['gst', 'Go to GST manager']] : [])]
       .filter(([, l]) => !s || l.toLowerCase().includes(s)).forEach(([v, l]) => list.push({ key: 'go' + v, label: l, run: () => go(v) }));
     return list;
-  }, [q, ctx, actions, openTask, go]);
+  }, [q, ctx, actions, openTask, go, openNew]);
   const pick = (it) => { if (!it) return; it.run(); onClose(); };
   return (
     <div className="overlay" onMouseDown={onClose}>
       <div className="palette" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label="Search and quick add">
-        <input autoFocus value={q} placeholder="Search tasks, or type a new one…" onChange={(e) => { setQ(e.target.value); setI(0); }}
+        <input autoFocus value={q} placeholder="Search tasks or jump to a page…" onChange={(e) => { setQ(e.target.value); setI(0); }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => Math.min(x + 1, items.length - 1)); }
             if (e.key === 'ArrowUp') { e.preventDefault(); setI((x) => Math.max(x - 1, 0)); }

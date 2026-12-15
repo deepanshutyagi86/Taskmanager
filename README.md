@@ -22,6 +22,7 @@ empire-hq/
 │   ├── App.jsx
 │   ├── views.jsx
 │   ├── TaskCard.jsx
+│   ├── NewTask.jsx
 │   ├── store.js
 │   ├── logic.js
 │   ├── gst.js
@@ -31,7 +32,12 @@ empire-hq/
     └── schema.sql
 ```
 
-## Two modes
+## Two modes (check which one you're in)
+
+If the app shows a yellow **"Sync is off"** bar, or a new browser asks you to "Create my HQ" again, you are in "this device only" mode: the Supabase keys didn't reach the build. Add them in Vercel and redeploy (steps below). With sync on, a new browser shows the **Sign in / Create account** screen instead.
+
+Accepted variable names: `VITE_SUPABASE_URL` + `VITE_SUPABASE_PUBLISHABLE_KEY` (or `VITE_SUPABASE_ANON_KEY`), or the `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_ANON_KEY` that Vercel's Supabase integration creates.
+
 
 - **This device only** (no setup): leave the Supabase keys empty. Everything is saved in the browser. Good for trying it out.
 - **Synced** (recommended): add Supabase keys. You get login, phone + laptop sync, live updates and team members.
@@ -44,7 +50,7 @@ empire-hq/
 3. Open **Authentication → URL Configuration**:
    - Site URL: your app address, e.g. `https://hq.deepanshutyagi.live`
    - Redirect URLs: add the same address, plus `http://localhost:5173` for testing.
-4. Email sign-in links work straight away. Supabase's built-in email service only sends a small number of emails per hour, which is fine for a small team. For more, connect your own SMTP in Authentication settings.
+4. Sign-in uses email + password (with "Forgot password"), plus optional email links and Google. By default Supabase asks new users to confirm their email once. Email sign-in links work straight away. Supabase's built-in email service only sends a small number of emails per hour, which is fine for a small team. For more, connect your own SMTP in Authentication settings.
 5. Optional, "Continue with Google": **Authentication → Sign In / Providers → Google**, then follow the steps there (it needs a Google Cloud OAuth client).
 6. Open **Project Settings → API Keys** and copy the **Project URL** and the **publishable key**. Never use the secret / service_role key in this app.
 

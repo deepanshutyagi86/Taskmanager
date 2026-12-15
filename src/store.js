@@ -5,8 +5,10 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { uid, COLORS, PERSON_COLORS } from './logic.js';
 
-const SUPA_URL = import.meta.env.VITE_SUPABASE_URL;
-const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+// Accept the names Vercel's Supabase integration creates too (NEXT_PUBLIC_*), so either way of connecting works.
+const env = import.meta.env;
+const SUPA_URL = env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL;
+const KEY = env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 export const isCloud = Boolean(SUPA_URL && KEY);
 export const supabase = isCloud ? createClient(SUPA_URL, KEY) : null;
 
@@ -28,6 +30,8 @@ export function useStore() {
   const ref = useRef(state);
   ref.current = state;
   const channelRef = useRef(null);
+  // True while the user arrived from a "reset password" email: show the new-password screen first.
+  const recovering = useRef(typeof window !== 'undefined' && /type=recovery/.test(window.location.hash));
 
   // ---------- loading ----------
   const loadWorkspace = useCallback(async (session) => {
@@ -39,7 +43,7 @@ export function useStore() {
     }
     const { data: mine, error } = await supabase.from('workspace_members').select('*').eq('user_id', userId).order('created_at');
     if (error) return setState((s) => ({ ...s, phase: 'error', error: error.message }));
-    if (!mine || !mine.length) return setState((s) => ({ ...s, ...EMPTY, session, phase: 'onboarding' }));
+    if (!mine || !mine.length) return setState((s) => ({ ...s, ...EMPTY, session, phase: recovering.current ? 'reset' : 'onboarding' }));
     const wsId = mine[0].workspace_id;
     const [ws, members, businesses, tasks, updates] = await Promise.all([
       supabase.from('workspaces').select('*').eq('id', wsId).single(),
@@ -63,7 +67,7 @@ export function useStore() {
     setState((s) => ({
       ...s, session, phase: 'ready', error: null,
       workspace: ws.data, members: members.data, businesses: businesses.data, tasks: tasks.data,
-      updates: updates.data.reverse(), me: meRow, ...gst
+      updates: updates.data.reverse(), me: meRow, ...gst, ...(recovering.current ? { phase: 'reset' } : {})
     }));
     subscribe(wsId);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -95,7 +99,8 @@ export function useStore() {
       else setState((s) => ({ ...s, phase: 'signin' }));
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' && session && ref.current.phase !== 'ready') loadWorkspace(session);
+      if (event === 'PASSWORD_RECOVERY') { recovering.current = true; setState((s) => ({ ...s, session, phase: 'reset' })); return; }
+      if (event === 'SIGNED_IN' && session && ref.current.phase !== 'ready' && ref.current.phase !== 'reset') loadWorkspace(session);
       if (event === 'SIGNED_OUT') setState((s) => ({ ...s, ...EMPTY, session: null, phase: 'signin' }));
     });
     return () => { active = false; sub.subscription.unsubscribe(); if (channelRef.current) supabase.removeChannel(channelRef.current); };
@@ -140,16 +145,46 @@ export function useStore() {
   const ws = () => ref.current.workspace;
   const me = () => ref.current.me;
 
+  // Copies what was made in this browser (sync off) into a new synced workspace, keeping the same ids.
+  async function importIntoCloud(wsRow, old, session, email, myName) {
+    const ws = wsRow.id;
+    const oldMe = old.me ? old.me.id : null;
+    const fix = (rows) => (rows || []).map((r) => ({ ...r, workspace_id: ws }));
+    const members = fix(old.members).map((m) => (m.id === oldMe
+      ? { ...m, user_id: session.user.id, email, role: 'owner', name: myName || m.name }
+      : { ...m, user_id: null, role: 'member', email: (m.email || '').toLowerCase() }));
+    const steps = [
+      ['workspaces', [wsRow]],
+      ['workspace_members', members.sort((a, b) => (a.id === oldMe ? -1 : b.id === oldMe ? 1 : 0))],
+      ['businesses', fix(old.businesses)],
+      ['tasks', fix(old.tasks)],
+      ['task_updates', fix(old.updates)],
+      ['gst_profile', old.gstProfile ? [{ ...old.gstProfile, workspace_id: ws }] : []],
+      ['gst_entries', fix(old.gstEntries).map((e) => ({ ...e, attachment_path: null, attachment_name: null }))],
+      ['gst_filings', fix(old.gstFilings)]
+    ];
+    for (const [table, rows] of steps) {
+      if (!rows.length) continue;
+      const res = await supabase.from(table).insert(rows);
+      if (res.error) { setState((s) => ({ ...s, notice: 'Copying ' + table.replace('_', ' ') + ' failed: ' + res.error.message })); break; }
+    }
+    try { localStorage.setItem(LOCAL_KEY + ':imported', new Date().toISOString()); } catch { /* ignore */ }
+    await loadWorkspace(session);
+  }
+
   const actions = {
     clearNotice: () => setState((s) => ({ ...s, notice: null })),
 
-    async createWorkspace({ name, myName, businessNames }) {
+    async createWorkspace({ name, myName, businessNames, importLocal }) {
       const wsId = uid();
       const session = ref.current.session;
-      const meRow = { id: uid(), workspace_id: wsId, user_id: session ? session.user.id : null, email: session ? (session.user.email || '').toLowerCase() : '',
+      const email = session ? (session.user.email || '').toLowerCase() : '';
+      const wsRow = { id: wsId, name: name || 'My HQ', owner_id: session ? session.user.id : null, created_at: now() };
+      const old = importLocal ? readLocal() : null;
+      if (isCloud && old && old.workspace) return importIntoCloud(wsRow, old, session, email, myName);
+      const meRow = { id: uid(), workspace_id: wsId, user_id: session ? session.user.id : null, email,
         name: myName || 'Me', color: PERSON_COLORS[0], role: 'owner', created_at: now() };
       const bizRows = businessNames.filter(Boolean).map((n, i) => ({ id: uid(), workspace_id: wsId, name: n, color: COLORS[i % COLORS.length], position: i, created_at: now() }));
-      const wsRow = { id: wsId, name: name || 'My HQ', owner_id: session ? session.user.id : null, created_at: now() };
       if (!isCloud) {
         setState((s) => ({ ...s, phase: 'ready', workspace: wsRow, me: meRow, members: [meRow], businesses: bizRows, tasks: [], updates: [] }));
         return;
@@ -260,7 +295,24 @@ export function useStore() {
     // auth (cloud only)
     signInEmail: (email) => supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } }),
     signInGoogle: () => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }),
-    signOut: () => supabase.auth.signOut(),
+    signInPassword: (email, password) => supabase.auth.signInWithPassword({ email, password }),
+    signUpPassword: (email, password) => supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } }),
+    resetPassword: (email) => supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin }),
+    async updatePassword(password) {
+      const res = await supabase.auth.updateUser({ password });
+      if (!res.error && recovering.current) {
+        recovering.current = false;
+        if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+        const { data } = await supabase.auth.getSession();
+        if (data.session) loadWorkspace(data.session);
+      }
+      return res;
+    },
+    async signOut() {
+      if (channelRef.current) { supabase.removeChannel(channelRef.current); channelRef.current = null; }
+      await supabase.auth.signOut();
+      setState((s) => ({ ...s, ...EMPTY, session: null, phase: 'signin' }));
+    },
 
     // backup (both modes)
     exportJson() {
@@ -276,6 +328,13 @@ export function useStore() {
     }
   };
 
+  actions.localSummary = () => {
+    if (!isCloud) return null;
+    const d = readLocal();
+    if (!d || !d.workspace) return null;
+    try { if (localStorage.getItem(LOCAL_KEY + ':imported')) return null; } catch { /* ignore */ }
+    return { tasks: (d.tasks || []).length, businesses: (d.businesses || []).length, gst: (d.gstEntries || []).length };
+  };
   return { state, actions };
 }
 

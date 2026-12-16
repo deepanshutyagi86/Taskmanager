@@ -86,6 +86,7 @@ function HomeBoard({ ctx, actions, openTask, openNew, go }) {
   const key = 'empirehq:home-board-hidden:' + (ctx.me ? ctx.me.id : '');
   const [hidden, setHidden] = useState(() => ls.get(key, '') === '1');
   const toggle = () => { ls.set(key, hidden ? '' : '1'); setHidden(!hidden); };
+  const [order] = useBoardOrder();
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -95,7 +96,7 @@ function HomeBoard({ ctx, actions, openTask, openNew, go }) {
           <button className="btn sm ghost" onClick={toggle} aria-expanded={!hidden}>{hidden ? 'Show' : 'Hide'}</button>
         </span>
       </div>
-      {!hidden && <BusinessBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} limit={6} />}
+      {!hidden && <BusinessBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} limit={6} order={order} />}
     </section>
   );
 }
@@ -241,19 +242,88 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
 }
 
 /* ------------------------------ BOARD ------------------------------ */
-function BoardCard({ t, ctx, openTask, show }) {
+/* ------------------------------ BOARD ------------------------------ */
+// Order inside a column: In progress first, then Up next, then Waiting; ties by priority score.
+const STATUS_RANK = { in_progress: 0, next: 1, waiting: 2, done: 3 };
+export const workOrder = (a, b) => ((STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9)) || byScore(a, b);
+// Drag only with a mouse/trackpad. On phones dragging fights with scrolling, so cards get a Move button instead.
+const finePointer = () => { try { return window.matchMedia('(pointer: fine)').matches; } catch { return true; } };
+
+function BoardCard({ t, ctx, openTask, show, onMove }) {
   const { businesses, members } = ctx;
   const b = businesses.find((x) => x.id === t.business_id); const w = members.find((x) => x.id === t.assignee_id);
   const pr = PRIORITIES[t.priority] || PRIORITIES.P3; const d = dueInfo(t); const st = STATUSES.find((x) => x.id === t.status);
+  const drag = finePointer();
   return (
-    <button className="bcard" draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; }} onClick={() => openTask(t.id)}>
-      {show === 'business'
-        ? <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
-        : <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="dot" style={{ width: 7, height: 7, background: st ? st.color : '#4A4F5C' }} />{st ? st.label : t.status}</span>}
-      <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>{t.title}</span>
-      {t.next_step && t.status !== 'done' && <span style={{ fontSize: 12, color: '#9BA1AD', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
-      <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span><span style={{ flex: 1, fontSize: 12, color: d.color }}>{d.label}</span><Avatar member={w} size={22} /></span>
-    </button>);
+    <div className={'bcard' + (t.status === 'in_progress' ? ' live' : '')} draggable={drag}
+      onDragStart={drag ? (e) => { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; } : undefined}>
+      <button className="bcard-open" onClick={() => openTask(t.id)} aria-label={'Open ' + t.title}>
+        {show === 'business'
+          ? <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
+          : <span className="row" style={{ gap: 6, fontSize: 12, color: st && t.status === 'in_progress' ? '#C6F432' : '#C9CDD4' }}><span className="dot" style={{ width: 7, height: 7, background: st ? st.color : '#4A4F5C' }} />{st ? st.label : t.status}</span>}
+        <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>{t.title}</span>
+        {t.next_step && t.status !== 'done' && <span style={{ fontSize: 12, color: '#9BA1AD', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
+        <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span><span style={{ flex: 1, fontSize: 12, color: d.color }}>{d.label}</span><Avatar member={w} size={22} /></span>
+      </button>
+      {onMove && <button className="cardmove" onClick={() => onMove(t)} aria-label={'Move or change status: ' + t.title} title="Move / change status">⇄</button>}
+    </div>);
+}
+
+function useEsc(onClose) { useEffect(() => { const h = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [onClose]); }
+
+function Sheet({ title, onClose, children, labelId }) {
+  useEsc(onClose);
+  return (
+    <div className="overlay sheetwrap" onMouseDown={onClose}>
+      <div className="dialog sheet" role="dialog" aria-modal="true" aria-labelledby={labelId} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}><b id={labelId} style={{ fontSize: 16 }}>{title}</b><button className="btn sm ghost" onClick={onClose}>Close</button></div>
+        {children}
+      </div>
+    </div>);
+}
+
+/* Tap-to-move: the no-drag way to change a card's business or status. */
+function MoveSheet({ t, ctx, actions, openTask, onClose }) {
+  const set = (patch) => { actions.updateTask(t.id, patch); onClose(); };
+  return (
+    <Sheet title={t.title} onClose={onClose} labelId="mv-title">
+      <div className="field">Status
+        <div className="sheetgrid">
+          {STATUSES.map((s) => <button key={s.id} className={'sheetbtn' + (t.status === s.id ? ' on' : '')} aria-pressed={t.status === s.id} onClick={() => set({ status: s.id })}><span className="dot" style={{ width: 8, height: 8, background: s.color }} />{s.label}</button>)}
+        </div>
+      </div>
+      <div className="field">Business
+        <div className="sheetlist">
+          {ctx.businesses.map((b) => <button key={b.id} className={'sheetbtn' + (t.business_id === b.id ? ' on' : '')} aria-pressed={t.business_id === b.id} onClick={() => set({ business_id: b.id })}><span className="sq" style={{ width: 10, height: 10, background: b.color }} />{b.name}{t.business_id === b.id && <span style={{ marginLeft: 'auto' }}>✓</span>}</button>)}
+        </div>
+      </div>
+      <button className="btn" onClick={() => { onClose(); openTask(t.id); }}>Open task</button>
+    </Sheet>);
+}
+
+/* Manual order of businesses: tap arrows (works on phones), saved to the database so every device sees it. */
+function ArrangeSheet({ ctx, actions, onClose }) {
+  const list = [...ctx.businesses].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const move = (i, dir) => {
+    const j = i + dir; if (j < 0 || j >= list.length) return;
+    const next = [...list]; [next[i], next[j]] = [next[j], next[i]];
+    next.forEach((b, k) => { if (b.position !== k) actions.updateBusiness(b.id, { position: k }); });
+  };
+  return (
+    <Sheet title="Arrange businesses" onClose={onClose} labelId="ar-title">
+      <span className="sub">This order is used when the board is set to “My order”. It syncs to all your devices.</span>
+      <div className="sheetlist">
+        {list.map((b, i) => (
+          <div key={b.id} className="arrangerow">
+            <span className="muted" style={{ width: 18, textAlign: 'right' }}>{i + 1}</span>
+            <span className="sq" style={{ width: 10, height: 10, background: b.color }} />
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{b.name}</span>
+            <button className="iconbtn" disabled={i === 0} onClick={() => move(i, -1)} aria-label={'Move ' + b.name + ' up'}>↑</button>
+            <button className="iconbtn" disabled={i === list.length - 1} onClick={() => move(i, 1)} aria-label={'Move ' + b.name + ' down'}>↓</button>
+          </div>))}
+      </div>
+      <button className="btn lime" onClick={onClose}>Done</button>
+    </Sheet>);
 }
 
 function useDrop(onDropId) {
@@ -266,77 +336,169 @@ function useDrop(onDropId) {
   return [over, bind];
 }
 
-/* One column per business, open tasks best-first. Dragging a card to another column moves it to that business. */
-export function BusinessBoard({ ctx, actions, openTask, openNew, go, only, limit }) {
-  const { tasks, businesses } = ctx;
-  const [over, bind] = useDrop((id, key) => { const t = tasks.find((x) => x.id === id); const bid = key === '_none' ? null : key; if (t && t.business_id !== bid) actions.updateTask(id, { business_id: bid }); });
-  const open = tasks.filter((t) => t.status !== 'done').sort(byScore);
-  let cols = businesses.map((b) => ({ key: b.id, name: b.name, color: b.color, items: open.filter((t) => t.business_id === b.id), done: tasks.filter((t) => t.business_id === b.id && t.status === 'done').length }));
-  const loose = open.filter((t) => !t.business_id || !businesses.some((b) => b.id === t.business_id));
-  if (loose.length) cols.push({ key: '_none', name: 'No business', color: '#4A4F5C', items: loose, done: 0 });
-  if (only && only !== 'all') cols = cols.filter((c) => c.key === only);
-  if (!cols.length) return <div className="empty">No businesses yet. {go && <button className="btn sm" onClick={() => go('settings')}>Add one</button>}</div>;
+/* Chips above the board: shows every column and jumps to it. Keeps the last business 1 tap away on a phone. */
+function JumpBar({ cols, boardRef }) {
+  const [active, setActive] = useState(cols[0] ? cols[0].key : null);
+  useEffect(() => {
+    const el = boardRef.current; if (!el) return;
+    const onScroll = () => {
+      const kids = [...el.querySelectorAll(':scope > .col')]; const x = el.scrollLeft + 24;
+      let cur = kids[0]; kids.forEach((k) => { if (k.offsetLeft - el.offsetLeft <= x) cur = k; });
+      if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 4 && kids.length) cur = kids[kids.length - 1];
+      if (cur) setActive(cur.dataset.key);
+    };
+    onScroll(); el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [boardRef, cols.length]);
+  const jump = (key) => {
+    const el = boardRef.current; const col = el && el.querySelector(':scope > .col[data-key="' + key + '"]');
+    if (col) el.scrollTo({ left: col.offsetLeft - el.offsetLeft - parseFloat(getComputedStyle(el).paddingLeft || 0), behavior: 'smooth' });
+    setActive(key);
+  };
   return (
-    <div className="board">
-      {cols.map((c) => {
-        const due = c.items.filter((t) => { const n = dueInfo(t).n; return n !== null && n <= 0; }).length;
-        const total = c.items.length + c.done; const shown = limit ? c.items.slice(0, limit) : c.items;
-        return (
-          <div key={c.key} className={'col' + (over === c.key ? ' drop' : '')} {...bind(c.key)}>
-            <div className="colhead" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-              <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
-                <span className="sq" style={{ width: 10, height: 10, background: c.color }} />
+    <div className="jumpbar" role="tablist" aria-label="Jump to business">
+      {cols.map((c) => (
+        <button key={c.key} role="tab" aria-selected={active === c.key} className={'jump' + (active === c.key ? ' on' : '')} onClick={() => jump(c.key)}>
+          <span className="sq" style={{ width: 8, height: 8, background: c.color }} />{c.name}<span className={'jcount' + (c.live ? ' live' : c.due ? ' due' : '')}>{c.items.length}</span>
+        </button>))}
+    </div>);
+}
+
+export function businessColumns(ctx, order) {
+  const { tasks, businesses } = ctx;
+  const open = tasks.filter((t) => t.status !== 'done').sort(workOrder);
+  let cols = businesses.map((b) => {
+    const items = open.filter((t) => t.business_id === b.id);
+    return { key: b.id, name: b.name, color: b.color, position: b.position ?? 0, items,
+      done: tasks.filter((t) => t.business_id === b.id && t.status === 'done').length,
+      live: items.filter((t) => t.status === 'in_progress').length,
+      due: items.filter((t) => { const n = dueInfo(t).n; return n !== null && n <= 0; }).length,
+      top: items.reduce((m, t) => Math.max(m, score(t).value), -Infinity) };
+  });
+  const loose = open.filter((t) => !t.business_id || !businesses.some((b) => b.id === t.business_id));
+  if (loose.length) cols.push({ key: '_none', name: 'No business', color: '#4A4F5C', position: 9999, items: loose, done: 0, live: loose.filter((t) => t.status === 'in_progress').length, due: 0, top: loose.reduce((m, t) => Math.max(m, score(t).value), -Infinity) });
+  if (order === 'mine') return { cols: cols.sort((a, b) => a.position - b.position), quiet: [] };
+  // Smart: businesses with work in progress first, then by most urgent task, then by how much is open. Empty ones go to the end.
+  const busy = cols.filter((c) => c.items.length).sort((a, b) => (Number(b.live > 0) - Number(a.live > 0)) || (b.top - a.top) || (b.items.length - a.items.length) || (a.position - b.position));
+  return { cols: busy, quiet: cols.filter((c) => !c.items.length).sort((a, b) => a.position - b.position) };
+}
+
+/* One column per business. */
+export function BusinessBoard({ ctx, actions, openTask, openNew, go, only, limit, order = 'smart' }) {
+  const [moving, setMoving] = useState(null);
+  const boardRef = useRef(null);
+  const [over, bind] = useDrop((id, key) => { const t = ctx.tasks.find((x) => x.id === id); const bid = key === '_none' ? null : key; if (t && t.business_id !== bid) actions.updateTask(id, { business_id: bid }); });
+  let { cols, quiet } = businessColumns(ctx, order);
+  if (only && only !== 'all') { cols = [...cols, ...quiet].filter((c) => c.key === only); quiet = []; }
+  if (!cols.length && !quiet.length) return <div className="empty">No businesses yet. {go && <button className="btn sm" onClick={() => go('settings')}>Add one</button>}</div>;
+  const movingTask = moving && ctx.tasks.find((x) => x.id === moving.id);
+  return (
+    <>
+      {cols.length > 1 && <JumpBar cols={cols} boardRef={boardRef} />}
+      <div className="board" ref={boardRef}>
+        {cols.length === 0 && <div className="empty" style={{ flex: '1 0 100%' }}>Nothing open in any business. Add a task with + below.</div>}
+        {cols.map((c) => {
+          const total = c.items.length + c.done; const shown = limit ? c.items.slice(0, limit) : c.items;
+          return (
+            <section key={c.key} data-key={c.key} className={'col' + (over === c.key ? ' drop' : '')} aria-label={c.name} {...bind(c.key)}>
+              <div className="colhead" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                  <span className="sq" style={{ width: 10, height: 10, background: c.color }} />
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                  {openNew && c.key !== '_none' && <button className="colplus" title={'New task in ' + c.name} aria-label={'New task in ' + c.name} onClick={() => openNew({ business_id: c.key })}>+</button>}
+                </span>
+                <span className="colmeta">
+                  {c.live > 0 && <span style={{ color: '#C6F432' }}>{c.live} in progress</span>}
+                  {c.due > 0 && <span style={{ color: '#FF8A8A' }}>{c.due} due</span>}
+                  <span>{c.items.length} open</span>
+                  {c.done > 0 && <span>{c.done} done</span>}
+                </span>
+                {total > 0 && <span className="bar" style={{ height: 3 }}><span style={{ width: Math.round((c.done / total) * 100) + '%', background: c.color }} /></span>}
+              </div>
+              {c.items.length === 0 && <span className="colempty">{c.done ? 'All done here ✓' : 'No tasks yet'}</span>}
+              {shown.map((t) => <BoardCard key={t.id} t={t} ctx={ctx} openTask={openTask} show="status" onMove={setMoving} />)}
+              {limit && c.items.length > limit && <button className="btn sm ghost" onClick={() => go('board')}>+{c.items.length - limit} more</button>}
+            </section>);
+        })}
+        {quiet.length > 0 && (
+          <section className="col quiet" data-key="_quiet" aria-label="Businesses with nothing open">
+            <div className="colhead"><span style={{ flex: 1 }}>Nothing open</span><span className="muted" style={{ fontWeight: 500 }}>{quiet.length}</span></div>
+            {quiet.map((c) => (
+              <div key={c.key} className="quietrow" {...bind(c.key)} style={over === c.key ? { borderColor: 'var(--lime-line)' } : undefined}>
+                <span className="sq" style={{ width: 9, height: 9, background: c.color }} />
                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
-                <span style={{ fontWeight: 500, fontSize: 12, color: due ? '#FF8A8A' : '#8A8F98' }}>{due ? due + ' due · ' : ''}{c.items.length} open</span>
-                {openNew && c.key !== '_none' && <button className="colplus" title={'New task in ' + c.name} aria-label={'New task in ' + c.name} onClick={() => openNew({ business_id: c.key })}>+</button>}
-              </span>
-              {total > 0 && <span className="bar" style={{ height: 3 }}><span style={{ width: Math.round((c.done / total) * 100) + '%', background: c.color }} /></span>}
-            </div>
-            {c.items.length === 0 && <span className="colempty">{c.done ? 'All done here ✓' : 'No tasks yet'}</span>}
-            {shown.map((t) => <BoardCard key={t.id} t={t} ctx={ctx} openTask={openTask} show="status" />)}
-            {limit && c.items.length > limit && <button className="btn sm ghost" onClick={() => go('board')}>+{c.items.length - limit} more</button>}
-          </div>);
-      })}
-    </div>
+                {c.done > 0 && <span className="muted" style={{ fontSize: 12 }}>{c.done} done</span>}
+                {openNew && <button className="colplus" aria-label={'New task in ' + c.name} onClick={() => openNew({ business_id: c.key })}>+</button>}
+              </div>))}
+          </section>)}
+      </div>
+      {movingTask && <MoveSheet t={movingTask} ctx={ctx} actions={actions} openTask={openTask} onClose={() => setMoving(null)} />}
+    </>
   );
 }
 
-/* Columns by status (Up next, In progress, Waiting, Done). Dragging changes the status. */
+/* Columns by status (Up next, In progress, Waiting, Done). */
 function StatusBoard({ ctx, actions, biz, openTask }) {
+  const [moving, setMoving] = useState(null);
   const scoped = ctx.tasks.filter((t) => biz === 'all' || t.business_id === biz).sort(byScore);
   const [over, bind] = useDrop((id, key) => actions.updateTask(id, { status: key }));
+  const order = ['in_progress', 'next', 'waiting', 'done'];
+  const movingTask = moving && ctx.tasks.find((x) => x.id === moving.id);
   return (
-    <div className="board">
-      {STATUSES.map((s) => {
-        const items = s.id === 'done' ? scoped.filter((t) => t.status === 'done').slice(0, 20) : scoped.filter((t) => t.status === s.id);
-        return (
-          <div key={s.id} className={'col' + (over === s.id ? ' drop' : '')} {...bind(s.id)}>
-            <div className="colhead"><span className="dot" style={{ background: s.color, width: 8, height: 8 }} /><span style={{ flex: 1 }}>{s.label}</span><span className="muted" style={{ fontWeight: 500 }}>{items.length}</span></div>
-            {items.length === 0 && <span className="colempty">Drop tasks here</span>}
-            {items.map((t) => <BoardCard key={t.id} t={t} ctx={ctx} openTask={openTask} show="business" />)}
-          </div>);
-      })}
-    </div>
+    <>
+      <div className="board">
+        {order.map((id) => STATUSES.find((s) => s.id === id)).filter(Boolean).map((s) => {
+          const items = s.id === 'done' ? scoped.filter((t) => t.status === 'done').slice(0, 20) : scoped.filter((t) => t.status === s.id);
+          return (
+            <section key={s.id} data-key={s.id} className={'col' + (over === s.id ? ' drop' : '')} aria-label={s.label} {...bind(s.id)}>
+              <div className="colhead"><span className="dot" style={{ background: s.color, width: 8, height: 8 }} /><span style={{ flex: 1 }}>{s.label}</span><span className="muted" style={{ fontWeight: 500 }}>{items.length}</span></div>
+              {items.length === 0 && <span className="colempty">Nothing here</span>}
+              {items.map((t) => <BoardCard key={t.id} t={t} ctx={ctx} openTask={openTask} show="business" onMove={setMoving} />)}
+            </section>);
+        })}
+      </div>
+      {movingTask && <MoveSheet t={movingTask} ctx={ctx} actions={actions} openTask={openTask} onClose={() => setMoving(null)} />}
+    </>
   );
+}
+
+export function useBoardOrder() {
+  const [order, setOrder] = useState(() => ls.get('empirehq:board-order', 'smart'));
+  useEffect(() => { ls.set('empirehq:board-order', order); }, [order]);
+  return [order, setOrder];
 }
 
 export function Board({ ctx, actions, biz, openTask, openNew, go }) {
   const [mode, setMode] = useState(() => ls.get('empirehq:board-mode', 'business'));
+  const [order, setOrder] = useBoardOrder();
+  const [arranging, setArranging] = useState(false);
   useEffect(() => { ls.set('empirehq:board-mode', mode); }, [mode]);
   return (
     <>
-      <header className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', gap: 12 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <header className="boardhead">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
           <h1>Board</h1>
-          <span className="sub">{mode === 'business' ? 'Every business with its open tasks, most urgent first. Drag a card to move it to another business.' : 'Drag a card to change its status. Click to open it.'}</span>
+          <span className="sub">{mode === 'business'
+            ? (order === 'smart' ? 'Businesses with work in progress come first, then the most urgent. In progress tasks sit at the top of each column.' : 'Your own business order. In progress tasks sit at the top of each column.')
+            : 'Tasks by status. Use ⇄ on a card (or drag it on a computer) to move it.'}</span>
         </div>
-        <div className="seg" role="group" aria-label="Board view">
-          {[['business', 'By business'], ['status', 'By status']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} aria-pressed={mode === k} onClick={() => setMode(k)}>{l}</button>)}
+        <div className="boardctl">
+          <div className="seg" role="group" aria-label="Board view">
+            {[['business', 'By business'], ['status', 'By status']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} aria-pressed={mode === k} onClick={() => setMode(k)}>{l}</button>)}
+          </div>
+          {mode === 'business' && (
+            <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+              <div className="seg" role="group" aria-label="Business order">
+                {[['smart', 'Smart order'], ['mine', 'My order']].map(([k, l]) => <button key={k} className={order === k ? 'on' : ''} aria-pressed={order === k} onClick={() => setOrder(k)}>{l}</button>)}
+              </div>
+              {order === 'mine' && <button className="btn sm" onClick={() => setArranging(true)}>Arrange</button>}
+            </div>)}
         </div>
       </header>
       {mode === 'business'
-        ? <BusinessBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} only={biz} />
+        ? <BusinessBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} only={biz} order={order} />
         : <StatusBoard ctx={ctx} actions={actions} biz={biz} openTask={openTask} />}
+      {arranging && <ArrangeSheet ctx={ctx} actions={actions} onClose={() => setArranging(false)} />}
     </>
   );
 }

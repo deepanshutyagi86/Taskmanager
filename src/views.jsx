@@ -48,6 +48,8 @@ export function Home({ ctx, actions, go, openTask, openNew, state }) {
         : <div className="hero"><span className="eyebrow">Your next move</span><span className="big">Nothing open. Add your first task.</span>
           <div><button className="btn lime" onClick={() => openNew({})}>+ Add a task</button></div></div>}
 
+      <HomeBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} />
+
       <div className="grid">
         <section className="card">
           <h2>Today</h2>
@@ -76,22 +78,25 @@ export function Home({ ctx, actions, go, openTask, openNew, state }) {
         </section>
       </div>
 
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div className="row" style={{ justifyContent: 'space-between' }}><h2>Businesses at a glance</h2><button className="btn sm ghost" onClick={() => go('settings')}>Edit businesses</button></div>
-        {businesses.length === 0 ? <div className="empty">No businesses yet. <button className="btn sm" onClick={() => go('settings')}>Add one</button></div> : (
-          <div className="bizgrid">
-            {businesses.map((b) => { const s = bizStats(b, tasks);
-              return (
-                <button key={b.id} className="bizcard" onClick={() => go('tasks', { biz: b.id })}>
-                  <span className="row" style={{ width: '100%', flexWrap: 'nowrap' }}><span className="sq" style={{ width: 10, height: 10, background: b.color }} /><b style={{ flex: 1, fontSize: 14 }}>{b.name}</b><span style={{ fontSize: 12, color: s.urgent ? '#FF8A8A' : '#8A8F98' }}>{s.urgent ? s.urgent + ' due' : s.open + ' open'}</span></span>
-                  <span style={{ fontSize: 13, color: '#C9CDD4', lineHeight: 1.4 }}>→ {s.next}</span>
-                  <span className="row" style={{ width: '100%', flexWrap: 'nowrap' }}><span className="bar" style={{ flex: 1, height: 4 }}><span style={{ width: s.pct + '%', background: b.color }} /></span><span className="sub" style={{ fontSize: 12 }}>{s.done}/{s.total} done</span></span>
-                </button>);
-            })}
-          </div>
-        )}
-      </section>
     </>
+  );
+}
+
+function HomeBoard({ ctx, actions, openTask, openNew, go }) {
+  const key = 'empirehq:home-board-hidden:' + (ctx.me ? ctx.me.id : '');
+  const [hidden, setHidden] = useState(() => ls.get(key, '') === '1');
+  const toggle = () => { ls.set(key, hidden ? '' : '1'); setHidden(!hidden); };
+  return (
+    <section style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2>Your businesses</h2>
+        <span className="row" style={{ gap: 6 }}>
+          {!hidden && <button className="btn sm ghost" onClick={() => go('board')}>Open board</button>}
+          <button className="btn sm ghost" onClick={toggle} aria-expanded={!hidden}>{hidden ? 'Show' : 'Hide'}</button>
+        </span>
+      </div>
+      {!hidden && <BusinessBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} limit={6} />}
+    </section>
   );
 }
 
@@ -236,34 +241,102 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
 }
 
 /* ------------------------------ BOARD ------------------------------ */
-export function Board({ ctx, actions, biz, openTask }) {
-  const { tasks, businesses, members } = ctx;
+function BoardCard({ t, ctx, openTask, show }) {
+  const { businesses, members } = ctx;
+  const b = businesses.find((x) => x.id === t.business_id); const w = members.find((x) => x.id === t.assignee_id);
+  const pr = PRIORITIES[t.priority] || PRIORITIES.P3; const d = dueInfo(t); const st = STATUSES.find((x) => x.id === t.status);
+  return (
+    <button className="bcard" draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; }} onClick={() => openTask(t.id)}>
+      {show === 'business'
+        ? <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
+        : <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="dot" style={{ width: 7, height: 7, background: st ? st.color : '#4A4F5C' }} />{st ? st.label : t.status}</span>}
+      <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>{t.title}</span>
+      {t.next_step && t.status !== 'done' && <span style={{ fontSize: 12, color: '#9BA1AD', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
+      <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span><span style={{ flex: 1, fontSize: 12, color: d.color }}>{d.label}</span><Avatar member={w} size={22} /></span>
+    </button>);
+}
+
+function useDrop(onDropId) {
   const [over, setOver] = useState(null);
-  const scoped = tasks.filter((t) => biz === 'all' || t.business_id === biz).sort(byScore);
+  const bind = (key) => ({
+    onDragOver: (e) => { e.preventDefault(); if (over !== key) setOver(key); },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(null); },
+    onDrop: (e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) onDropId(id, key); }
+  });
+  return [over, bind];
+}
+
+/* One column per business, open tasks best-first. Dragging a card to another column moves it to that business. */
+export function BusinessBoard({ ctx, actions, openTask, openNew, go, only, limit }) {
+  const { tasks, businesses } = ctx;
+  const [over, bind] = useDrop((id, key) => { const t = tasks.find((x) => x.id === id); const bid = key === '_none' ? null : key; if (t && t.business_id !== bid) actions.updateTask(id, { business_id: bid }); });
+  const open = tasks.filter((t) => t.status !== 'done').sort(byScore);
+  let cols = businesses.map((b) => ({ key: b.id, name: b.name, color: b.color, items: open.filter((t) => t.business_id === b.id), done: tasks.filter((t) => t.business_id === b.id && t.status === 'done').length }));
+  const loose = open.filter((t) => !t.business_id || !businesses.some((b) => b.id === t.business_id));
+  if (loose.length) cols.push({ key: '_none', name: 'No business', color: '#4A4F5C', items: loose, done: 0 });
+  if (only && only !== 'all') cols = cols.filter((c) => c.key === only);
+  if (!cols.length) return <div className="empty">No businesses yet. {go && <button className="btn sm" onClick={() => go('settings')}>Add one</button>}</div>;
+  return (
+    <div className="board">
+      {cols.map((c) => {
+        const due = c.items.filter((t) => { const n = dueInfo(t).n; return n !== null && n <= 0; }).length;
+        const total = c.items.length + c.done; const shown = limit ? c.items.slice(0, limit) : c.items;
+        return (
+          <div key={c.key} className={'col' + (over === c.key ? ' drop' : '')} {...bind(c.key)}>
+            <div className="colhead" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+              <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                <span className="sq" style={{ width: 10, height: 10, background: c.color }} />
+                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                <span style={{ fontWeight: 500, fontSize: 12, color: due ? '#FF8A8A' : '#8A8F98' }}>{due ? due + ' due · ' : ''}{c.items.length} open</span>
+                {openNew && c.key !== '_none' && <button className="colplus" title={'New task in ' + c.name} aria-label={'New task in ' + c.name} onClick={() => openNew({ business_id: c.key })}>+</button>}
+              </span>
+              {total > 0 && <span className="bar" style={{ height: 3 }}><span style={{ width: Math.round((c.done / total) * 100) + '%', background: c.color }} /></span>}
+            </div>
+            {c.items.length === 0 && <span className="colempty">{c.done ? 'All done here ✓' : 'No tasks yet'}</span>}
+            {shown.map((t) => <BoardCard key={t.id} t={t} ctx={ctx} openTask={openTask} show="status" />)}
+            {limit && c.items.length > limit && <button className="btn sm ghost" onClick={() => go('board')}>+{c.items.length - limit} more</button>}
+          </div>);
+      })}
+    </div>
+  );
+}
+
+/* Columns by status (Up next, In progress, Waiting, Done). Dragging changes the status. */
+function StatusBoard({ ctx, actions, biz, openTask }) {
+  const scoped = ctx.tasks.filter((t) => biz === 'all' || t.business_id === biz).sort(byScore);
+  const [over, bind] = useDrop((id, key) => actions.updateTask(id, { status: key }));
+  return (
+    <div className="board">
+      {STATUSES.map((s) => {
+        const items = s.id === 'done' ? scoped.filter((t) => t.status === 'done').slice(0, 20) : scoped.filter((t) => t.status === s.id);
+        return (
+          <div key={s.id} className={'col' + (over === s.id ? ' drop' : '')} {...bind(s.id)}>
+            <div className="colhead"><span className="dot" style={{ background: s.color, width: 8, height: 8 }} /><span style={{ flex: 1 }}>{s.label}</span><span className="muted" style={{ fontWeight: 500 }}>{items.length}</span></div>
+            {items.length === 0 && <span className="colempty">Drop tasks here</span>}
+            {items.map((t) => <BoardCard key={t.id} t={t} ctx={ctx} openTask={openTask} show="business" />)}
+          </div>);
+      })}
+    </div>
+  );
+}
+
+export function Board({ ctx, actions, biz, openTask, openNew, go }) {
+  const [mode, setMode] = useState(() => ls.get('empirehq:board-mode', 'business'));
+  useEffect(() => { ls.set('empirehq:board-mode', mode); }, [mode]);
   return (
     <>
-      <header style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><h1>Board</h1><span className="sub">Drag a card to change its status. Click to open it.</span></header>
-      <div className="board">
-        {STATUSES.map((s) => {
-          const items = s.id === 'done' ? scoped.filter((t) => t.status === 'done').slice(0, 20) : scoped.filter((t) => t.status === s.id);
-          return (
-            <div key={s.id} className={'col' + (over === s.id ? ' drop' : '')}
-              onDragOver={(e) => { e.preventDefault(); setOver(s.id); }} onDragLeave={() => setOver(null)}
-              onDrop={(e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) actions.updateTask(id, { status: s.id }); }}>
-              <div className="colhead"><span className="dot" style={{ background: s.color, width: 8, height: 8 }} /><span style={{ flex: 1 }}>{s.label}</span><span className="muted" style={{ fontWeight: 500 }}>{items.length}</span></div>
-              {items.map((t) => { const b = businesses.find((x) => x.id === t.business_id); const w = members.find((x) => x.id === t.assignee_id); const pr = PRIORITIES[t.priority]; const d = dueInfo(t);
-                return (
-                  <button key={t.id} className="bcard" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', t.id)} onClick={() => openTask(t.id)}>
-                    <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
-                    <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>{t.title}</span>
-                    {t.next_step && <span style={{ fontSize: 12, color: '#9BA1AD', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
-                    <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span><span style={{ flex: 1, fontSize: 12, color: d.color }}>{d.label}</span><Avatar member={w} size={22} /></span>
-                  </button>);
-              })}
-            </div>
-          );
-        })}
-      </div>
+      <header className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', gap: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <h1>Board</h1>
+          <span className="sub">{mode === 'business' ? 'Every business with its open tasks, most urgent first. Drag a card to move it to another business.' : 'Drag a card to change its status. Click to open it.'}</span>
+        </div>
+        <div className="seg" role="group" aria-label="Board view">
+          {[['business', 'By business'], ['status', 'By status']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} aria-pressed={mode === k} onClick={() => setMode(k)}>{l}</button>)}
+        </div>
+      </header>
+      {mode === 'business'
+        ? <BusinessBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} only={biz} />
+        : <StatusBoard ctx={ctx} actions={actions} biz={biz} openTask={openTask} />}
     </>
   );
 }

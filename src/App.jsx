@@ -250,7 +250,7 @@ function Shell({ state, actions }) {
           {!isCloud && <SyncOff />}
           {view === 'home' && <Home ctx={ctx} actions={actions} go={go} openTask={openTask} openNew={openNew} state={state} />}
           {view === 'tasks' && <Tasks ctx={ctx} actions={actions} biz={biz} setBiz={setBiz} openId={openId} openTab={openTab} setOpen={setOpen} focusSignal={focusSignal} openNew={openNew} />}
-          {view === 'board' && <Board ctx={ctx} actions={actions} biz={biz} openTask={openTask} />}
+          {view === 'board' && <Board ctx={ctx} actions={actions} biz={biz} openTask={openTask} openNew={openNew} go={go} />}
           {view === 'inbox' && <Inbox items={inbox} lastRead={lastRead} markRead={markRead} openTask={openTask} />}
           {view === 'settings' && <Settings ctx={ctx} actions={actions} state={state} />}
           {view === 'gst' && state.me.role === 'owner' && <GstView ctx={ctx} actions={actions} state={state} addTask={addGstTask} />}

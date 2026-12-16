@@ -1,3 +1,4 @@
+import Icon from './Icon.jsx';
 import { useCallback, useEffect, useState } from 'react';
 import { useStore, isCloud } from './store.js';
 import { Home, Tasks, Board, Inbox, Settings, Palette, useInbox, bizStats } from './views.jsx';
@@ -48,7 +49,7 @@ function SignIn({ actions }) {
     <div className="center">
       <div className="authcard">
         <div className="brand" style={{ padding: 0 }}><div className="logo">HQ</div><b style={{ fontSize: 18 }}>Empire HQ</b></div>
-        <h1 className="hero-title" style={{ fontSize: 34 }}>Every business.<br />Every person.<br /><span style={{ color: '#C6F432' }}>One next move.</span></h1>
+        <h1 className="hero-title" style={{ fontSize: 34 }}>Every business.<br />Every person.<br /><span style={{ color: 'var(--accent)' }}>One next move.</span></h1>
         {mode !== 'forgot' && (
           <div className="authtabs" role="tablist">
             <button role="tab" aria-selected={mode === 'signin'} className={mode === 'signin' ? 'on' : ''} onClick={() => { setMode('signin'); setErr(''); setInfo(''); }}>Sign in</button>
@@ -67,12 +68,12 @@ function SignIn({ actions }) {
             {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : 'Send reset link'}
           </button>
         </form>
-        {err && <span style={{ color: '#FF8A8A', lineHeight: 1.5 }}>{err}</span>}
+        {err && <span style={{ color: 'var(--red)', lineHeight: 1.5 }}>{err}</span>}
         {info && <div className="card" style={{ gap: 4 }}><b>Check your email</b><span className="sub" style={{ lineHeight: 1.5 }}>{info}</span></div>}
         <div className="row" style={{ justifyContent: 'space-between' }}>
           {mode === 'signin' && <button className="linkbtn" onClick={() => { setMode('forgot'); setErr(''); setInfo(''); }}>Forgot password?</button>}
           {mode === 'forgot' && <button className="linkbtn" onClick={() => { setMode('signin'); setErr(''); setInfo(''); }}>← Back to sign in</button>}
-          {mode !== 'forgot' && email.includes('@') && <button className="linkbtn" style={{ color: '#9BA1AD' }} onClick={() => run(() => actions.signInEmail(email.trim()), `We sent a one-time sign-in link to ${email.trim()}.`)}>Email me a sign-in link instead</button>}
+          {mode !== 'forgot' && email.includes('@') && <button className="linkbtn" style={{ color: 'var(--muted)' }} onClick={() => run(() => actions.signInEmail(email.trim()), `We sent a one-time sign-in link to ${email.trim()}.`)}>Email me a sign-in link instead</button>}
         </div>
         <div className="divider">or</div>
         <button className="btn" style={{ justifyContent: 'center' }} onClick={() => run(() => actions.signInGoogle())}>Continue with Google</button>
@@ -94,9 +95,9 @@ function ResetPassword({ actions }) {
         <div className="brand" style={{ padding: 0 }}><div className="logo">HQ</div><b style={{ fontSize: 18 }}>Set a new password</b></div>
         <label className="field">New password (6+ characters)<input className="input big" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
         <label className="field">Type it again<input className="input big" type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></label>
-        {pw2 && pw !== pw2 && <span style={{ color: '#FFC069' }}>The two passwords don't match yet.</span>}
+        {pw2 && pw !== pw2 && <span style={{ color: 'var(--warn)' }}>The two passwords don't match yet.</span>}
         <button type="submit" className="btn lime" style={{ justifyContent: 'center', height: 46 }} disabled={!ok || busy}>{busy ? 'Saving…' : 'Save and continue'}</button>
-        {err && <span style={{ color: '#FF8A8A' }}>{err}</span>}
+        {err && <span style={{ color: 'var(--red)' }}>{err}</span>}
       </form>
     </div>
   );
@@ -116,13 +117,13 @@ function Onboarding({ actions, state }) {
       <div className="authcard" style={{ maxWidth: 560 }}>
         <div className="brand" style={{ padding: 0 }}><div className="logo">HQ</div><b style={{ fontSize: 18 }}>Set up your HQ</b></div>
         <span className="sub" style={{ lineHeight: 1.6 }}>{isCloud ? 'Signed in as ' + (state.session ? state.session.user.email : '') + '. ' : ''}This creates your own workspace. You can change everything later in Settings.</span>
-        {isCloud && <span className="sub" style={{ fontSize: 13, lineHeight: 1.6 }}>Joining someone else's team instead? Don't create one: ask them to add <b style={{ color: '#ECEDEE' }}>{state.session ? state.session.user.email : 'your email'}</b> in their Settings → People, then <button className="linkbtn" onClick={actions.signOut}>sign out</button> and sign in again.</span>}
+        {isCloud && <span className="sub" style={{ fontSize: 13, lineHeight: 1.6 }}>Joining someone else's team instead? Don't create one: ask them to add <b style={{ color: 'var(--text)' }}>{state.session ? state.session.user.email : 'your email'}</b> in their Settings → People, then <button className="linkbtn" onClick={actions.signOut}>sign out</button> and sign in again.</span>}
         {!isCloud && <SyncOff />}
         <label className="field">Workspace name<input className="input" style={{ height: 44 }} value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="field">Your name<input className="input" style={{ height: 44 }} value={me} placeholder="e.g. Deepanshu Tyagi" onChange={(e) => setMe(e.target.value)} /></label>
         <div className="field">Your businesses (remove any you don't want)
           <div className="row" style={{ marginTop: 4 }}>
-            {list.map((b) => <span key={b} className="chip">{b}<button aria-label={'Remove ' + b} onClick={() => setList(list.filter((x) => x !== b))} style={{ background: 'none', border: 0, color: '#9BA1AD', cursor: 'pointer', padding: 0 }}>✕</button></span>)}
+            {list.map((b) => <span key={b} className="chip">{b}<button aria-label={'Remove ' + b} onClick={() => setList(list.filter((x) => x !== b))} style={{ background: 'none', border: 0, color: 'var(--muted)', cursor: 'pointer', padding: 0 }}>✕</button></span>)}
           </div>
           <div className="row" style={{ flexWrap: 'nowrap', marginTop: 6 }}>
             <input className="input" value={draft} placeholder="Add a business…" onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
@@ -130,15 +131,15 @@ function Onboarding({ actions, state }) {
           </div>
         </div>
         {local && (
-          <label className="row" style={{ gap: 10, flexWrap: 'nowrap', alignItems: 'flex-start', cursor: 'pointer', padding: 12, borderRadius: 12, border: '1px solid #3A4220', background: '#111309' }}>
-            <input type="checkbox" checked={bring} onChange={(e) => setBring(e.target.checked)} style={{ accentColor: '#C6F432', marginTop: 3 }} />
+          <label className="row" style={{ gap: 10, flexWrap: 'nowrap', alignItems: 'flex-start', cursor: 'pointer', padding: 12, borderRadius: 12, border: '1px solid var(--accent-line)', background: 'var(--accent-soft)' }}>
+            <input type="checkbox" checked={bring} onChange={(e) => setBring(e.target.checked)} style={{ accentColor: 'var(--accent)', marginTop: 3 }} />
             <span style={{ fontSize: 14, lineHeight: 1.5 }}><b>Bring over what you made before sync was on</b><br /><span className="sub">{local.tasks} tasks, {local.businesses} businesses{local.gst ? ', ' + local.gst + ' GST entries' : ''} from this browser. (Bill files attached in this browser need re-attaching.)</span></span>
           </label>
         )}
         <button className="btn lime" style={{ justifyContent: 'center', height: 46 }} disabled={busy || !me.trim()} onClick={async () => { setBusy(true); await actions.createWorkspace({ name: name.trim(), myName: me.trim(), businessNames: list, importLocal: Boolean(local && bring) }); setBusy(false); }}>
           {busy ? 'Creating…' : 'Create my HQ'}
         </button>
-        {state.notice && <span style={{ color: '#FF8A8A' }}>{state.notice}</span>}
+        {state.notice && <span style={{ color: 'var(--red)' }}>{state.notice}</span>}
       </div>
     </div>
   );
@@ -195,52 +196,35 @@ function Shell({ state, actions }) {
   useEffect(() => { if (openId) { const el = document.querySelector('.tcard.open'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }, [openId, view]);
 
   const openCount = state.tasks.filter((t) => t.status !== 'done').length;
-  const NAV = [['home', '⌂', 'Home', ''], ['tasks', '☰', 'Tasks', openCount || ''], ['board', '▦', 'Board', ''], ['inbox', '◉', 'Inbox', unread || '']];
+  const NAV = [['home', 'home', 'Now', ''], ['tasks', 'list', 'Tasks', openCount || ''], ['board', 'board', 'Board', ''], ['inbox', 'inbox', 'Inbox', unread || '']];
 
   return (
     <div className="shell">
-      <nav className="side" aria-label="Main">
-        <div className="brand"><div className="logo">HQ</div><div><b>{state.workspace.name}</b><small>{state.businesses.length} businesses · {state.members.length} {state.members.length === 1 ? 'person' : 'people'}</small></div></div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button className="btn lime" style={{ justifyContent: 'center' }} onClick={() => openNew(view === 'tasks' && biz !== 'all' ? { business_id: biz } : {})}>+ New task</button>
-          <button className="search" onClick={() => setPalette(true)}><span style={{ flex: 1 }}>Search tasks…</span><span className="kbd">Ctrl K</span></button>
-        </div>
-        <div className="navlist">
-          {NAV.map(([id, ic, label, badge]) => (
-            <button key={id} className={'nav' + (view === id ? ' on' : '')} onClick={() => go(id)}>
-              <span className="ic">{ic}</span><span className="grow">{label}</span>{badge !== '' && <span className={'badge' + (id === 'inbox' ? ' hot' : '')}>{badge}</span>}
-            </button>
-          ))}
-        </div>
+      <nav className="rail" aria-label="Main">
+        <div className="raillogo" title={state.workspace.name}>HQ</div>
+        <button className="railnew" aria-label="New task" title="New task" onClick={() => openNew(view === 'tasks' && biz !== 'all' ? { business_id: biz } : {})}><Icon name="plus" size={22} stroke={2.25} /></button>
+        {NAV.map(([id, ic, label, badge]) => (
+          <button key={id} className={'railitem' + (view === id ? ' on' : '')} aria-current={view === id ? 'page' : undefined} onClick={() => go(id)}>
+            <Icon name={ic} size={22} /><span>{label}</span>{badge !== '' && <span className={'railbadge' + (id === 'inbox' ? ' hot' : '')}>{badge}</span>}
+          </button>
+        ))}
         {state.me.role === 'owner' && (
-          <div className="navlist">
-            <div className="label"><span>Money</span></div>
-            <button className={'nav' + (view === 'gst' ? ' on' : '')} onClick={() => go('gst')}>
-              <span className="ic">₹</span><span className="grow">{(state.gstProfile && state.gstProfile.trade_name) ? titleCase(state.gstProfile.trade_name) + ' · GST' : 'GST manager'}</span>
-            </button>
-          </div>
+          <button className={'railitem' + (view === 'gst' ? ' on' : '')} aria-current={view === 'gst' ? 'page' : undefined} onClick={() => go('gst')}><Icon name="rupee" size={22} /><span>GST</span></button>
         )}
-        <div className="navlist">
-          <div className="label"><span>Businesses</span><button onClick={() => go('settings')}>Edit</button></div>
-          {state.businesses.map((b) => { const s = bizStats(b, state.tasks);
-            return (
-              <button key={b.id} className={'biznav' + (biz === b.id && view === 'tasks' ? ' on' : '')} onClick={() => go('tasks', { biz: b.id })}>
-                <span className="row" style={{ flexWrap: 'nowrap' }}><span className="sq" style={{ background: b.color }} /><span style={{ flex: 1 }}>{b.name}</span><span style={{ fontSize: 12, color: s.urgent ? '#FF8A8A' : '#8A8F98' }}>{s.open || ''}</span></span>
-                <span className="bar"><span style={{ width: s.pct + '%', background: b.color }} /></span>
-              </button>);
-          })}
-        </div>
-        <div className="sidefoot" style={{ position: 'relative' }}>
-          <div className="dotline"><span className="dot" style={{ background: isCloud ? '#4ADE80' : '#FFC069' }} />{isCloud ? 'Synced · all your devices' : 'Sync off · this browser only'}</div>
+        <div style={{ flex: 1 }} />
+        <button className="railitem" onClick={() => setPalette(true)} title="Search (Ctrl K)"><Icon name="search" size={22} /><span>Search</span></button>
+        <button className={'railitem' + (view === 'settings' ? ' on' : '')} onClick={() => go('settings')}><Icon name="settings" size={22} /><span>Settings</span></button>
+        <div style={{ position: 'relative' }}>
           {menu && (
-            <div className="menu" role="menu" onMouseLeave={() => setMenu(false)}>
-              <div className="who"><b style={{ fontSize: 14 }}>{state.me.name}</b><span className="sub" style={{ fontSize: 12 }}>{isCloud && state.session ? state.session.user.email : 'Not signed in (sync off)'}</span></div>
-              <button role="menuitem" onClick={() => { setMenu(false); go('settings'); }}>⚙ Settings</button>
-              {isCloud && <button role="menuitem" onClick={() => { setMenu(false); actions.signOut(); }} style={{ color: '#FF8A8A' }}>⎋ Sign out</button>}
+            <div className="menu railmenu" role="menu" onMouseLeave={() => setMenu(false)}>
+              <div className="who"><b style={{ fontSize: 14 }}>{state.me.name}</b><span className="sub" style={{ fontSize: 12 }}>{isCloud && state.session ? state.session.user.email : 'Not signed in (sync off)'}</span>
+                <span className="dotline" style={{ marginTop: 4 }}><span className="dot" style={{ background: isCloud ? 'var(--ok)' : 'var(--warn)' }} />{isCloud ? 'Synced · all your devices' : 'Sync off · this browser only'}</span></div>
+              <button role="menuitem" onClick={() => { setMenu(false); go('settings'); }}><Icon name="settings" size={16} />Settings</button>
+              {isCloud && <button role="menuitem" onClick={() => { setMenu(false); actions.signOut(); }} style={{ color: 'var(--red)' }}><Icon name="logout" size={16} />Sign out</button>}
             </div>
           )}
-          <button className="nav" style={{ padding: 0, height: 'auto' }} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
-            <span className="row" style={{ flexWrap: 'nowrap', gap: 10, width: '100%' }}><Avatar member={state.me} size={30} /><span className="two"><b style={{ fontSize: 13 }}>{state.me.name}</b><small>{state.me.role === 'owner' ? 'Owner' : 'Member'}{isCloud ? ' · Account' : ''}</small></span><span className="muted">⌃</span></span>
+          <button className="railme" aria-haspopup="menu" aria-expanded={menu} aria-label={'Account: ' + state.me.name} onClick={() => setMenu((m) => !m)}>
+            <Avatar member={state.me} size={36} /><span className="raildot" style={{ background: isCloud ? 'var(--ok)' : 'var(--warn)' }} />
           </button>
         </div>
       </nav>
@@ -258,10 +242,10 @@ function Shell({ state, actions }) {
       </main>
 
       <nav className="tabbar" aria-label="Main">
-        {[['home', '⌂', 'Home'], ['tasks', '☰', 'Tasks']].map(([id, ic, l]) => <button key={id} className={view === id ? 'on' : ''} onClick={() => go(id)}><span className="ic">{ic}</span>{l}</button>)}
-        <button className="fab" aria-label="New task" onClick={() => openNew({})}><span className="ic">+</span></button>
-        <button className={view === 'inbox' ? 'on' : ''} onClick={() => go('inbox')}><span className="ic">◉</span>Inbox{unread ? <span className="badge hot" style={{ position: 'absolute', top: 2, right: '22%' }}>{unread}</span> : null}</button>
-        <button className={view === 'board' ? 'on' : ''} onClick={() => go('board')}><span className="ic">▦</span>Board</button>
+        {[['home', 'home', 'Now'], ['tasks', 'list', 'Tasks']].map(([id, ic, l]) => <button key={id} className={view === id ? 'on' : ''} aria-current={view === id ? 'page' : undefined} onClick={() => go(id)}><Icon name={ic} size={22} />{l}</button>)}
+        <button className="fab" aria-label="New task" onClick={() => openNew({})}><span className="ic"><Icon name="plus" size={22} stroke={2.25} /></span></button>
+        <button className={view === 'inbox' ? 'on' : ''} aria-current={view === 'inbox' ? 'page' : undefined} onClick={() => go('inbox')}><Icon name="inbox" size={22} />Inbox{unread ? <span className="badge hot" style={{ position: 'absolute', top: 2, right: '22%' }}>{unread}</span> : null}</button>
+        <button className={view === 'board' ? 'on' : ''} aria-current={view === 'board' ? 'page' : undefined} onClick={() => go('board')}><Icon name="board" size={22} />Board</button>
       </nav>
 
       {palette && <Palette ctx={ctx} actions={actions} onClose={() => setPalette(false)} openTask={openTask} go={go} openNew={openNew} />}

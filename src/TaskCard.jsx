@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import Icon from './Icon.jsx';
 import { PRIORITIES, STATUSES, dueInfo, score, taskContext, writePrompt, claudeUrl, sendUrl, statusLabel } from './logic.js';
 
 // Text field that saves when you leave it (or press Enter), so typing doesn't spam the database.
@@ -14,7 +15,7 @@ export function EditText({ value, onCommit, multiline, className, placeholder, a
 }
 
 export function Avatar({ member, size = 26 }) {
-  if (!member) return <span className="av" style={{ width: size, height: size, background: '#2A2E38', color: '#9BA1AD', fontSize: size * 0.38 }}>–</span>;
+  if (!member) return <span className="av" style={{ width: size, height: size, background: 'var(--card-2)', color: 'var(--muted)', fontSize: size * 0.38 }}>–</span>;
   const ini = member.name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   return <span className="av" title={member.name} style={{ width: size, height: size, background: member.color, fontSize: size * 0.38, borderRadius: size * 0.3 }}>{ini}</span>;
 }
@@ -28,7 +29,7 @@ const ago = (iso) => {
 };
 export { ago };
 
-export default function TaskCard({ task, ctx, actions, open, tab, onToggle, onTab }) {
+export default function TaskCard({ task, ctx, actions, open, tab, onToggle, onTab, onQuick, isFocus }) {
   const { businesses, members, updates, me } = ctx;
   const biz = businesses.find((b) => b.id === task.business_id);
   const who = members.find((m) => m.id === task.assignee_id);
@@ -49,29 +50,29 @@ export default function TaskCard({ task, ctx, actions, open, tab, onToggle, onTa
           onClick={() => set({ status: done ? 'next' : 'done', ...(task.timer_started_at ? stopTimer(task) : {}) })}>{done ? '✓' : ''}</button>
         <button className="tbtn" aria-expanded={open} onClick={onToggle}>
           <span className="two">
-            <span className="ttitle" style={done ? { color: '#8A8F98', textDecoration: 'line-through' } : null}>{task.title}</span>
+            <span className="ttitle" style={done ? { color: 'var(--faint)', textDecoration: 'line-through' } : null}>{task.title}</span>
             <span className="tmeta">
-              <span className="row" style={{ gap: 5, color: '#C9CDD4' }}><span className="sq" style={{ background: biz ? biz.color : '#4A4F5C' }} />{biz ? biz.name : 'No business'}</span>
-              {task.next_step ? <span>Next: {task.next_step}</span> : <span style={{ color: '#FFC069' }}>No next step yet</span>}
-              {task.timer_started_at ? <span style={{ color: '#C6F432' }}>● timer on</span> : null}
+              <span className="row" style={{ gap: 5, color: 'var(--text-2)' }}><span className="sq" style={{ background: biz ? biz.color : 'var(--line-3)' }} />{biz ? biz.name : 'No business'}</span>
+              {task.next_step ? <span>Next: {task.next_step}</span> : <span style={{ color: 'var(--warn)' }}>No next step yet</span>}
+              {task.timer_started_at ? <span style={{ color: 'var(--accent)', fontWeight: 600 }}>● timer on</span> : null}{isFocus ? <span style={{ color: 'var(--accent)', fontWeight: 600 }}>Your focus</span> : null}
             </span>
           </span>
-          <span style={{ fontSize: 12, fontWeight: 600, color: done ? '#8A8F98' : due.color, whiteSpace: 'nowrap' }}>{due.label}</span>
-          <span className="pr hide-sm" style={{ background: pr.bg, color: pr.fg }}>{task.priority}</span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: done ? 'var(--faint)' : due.color, whiteSpace: 'nowrap' }}>{due.label}</span>
+          <span className="pr hide-sm" style={{ background: pr.bg, color: pr.fg }}>{pr.word}</span>
           <Avatar member={who} />
-          <span className="score hide-sm">{done ? '—' : sc.value.toFixed(1)}</span>
         </button>
+        {onQuick && <button className="tquick" onClick={onQuick} aria-label={'Change priority, status or due date: ' + task.title} title="Change priority, status, due, business or focus"><Icon name="edit" size={16} /></button>}
       </div>
 
       {open && (
         <div className="tbody">
           <p className="story">
             <b>{who ? (me && who.id === me.id ? 'You are' : who.name + ' is') : 'Nobody is'}</b> {done ? 'done with this' : 'on this'} for{' '}
-            <b style={{ color: biz ? biz.color : '#fff' }}>{biz ? biz.name : 'no business'}</b>, asked by <b>{req ? (me && req.id === me.id ? 'you' : req.name) : 'you'}</b>.{' '}
+            <b style={{ color: biz ? biz.color : 'var(--text)' }}>{biz ? biz.name : 'no business'}</b>, asked by <b>{req ? (me && req.id === me.id ? 'you' : req.name) : 'you'}</b>.{' '}
             {due.full}. {steps.length ? `${nDone} of ${steps.length} steps done.` : 'No steps yet.'} {task.time_spent_sec ? `${fmtSpent(task.time_spent_sec)} logged.` : ''}
           </p>
           <div className="tabs" role="tablist">
-            {[['overview', 'Overview'], ['steps', `Steps${steps.length ? ' ' + nDone + '/' + steps.length : ''}`], ['thread', `Thread${thread.length ? ' ' + thread.length : ''}`], ['send', '✦ Send with Claude']].map(([k, l]) => (
+            {[['overview', 'Overview'], ['steps', `Steps${steps.length ? ' ' + nDone + '/' + steps.length : ''}`], ['thread', `Thread${thread.length ? ' ' + thread.length : ''}`], ['send', 'Send with Claude']].map(([k, l]) => (
               <button key={k} role="tab" aria-selected={tab === k} className={(tab === k ? 'on' : '') + (k === 'send' ? ' ai' : '')} onClick={() => onTab(k)}>{l}</button>
             ))}
           </div>
@@ -105,7 +106,7 @@ function Overview({ task, ctx, set, actions, sc }) {
           </select></label>
         <label className="field">Priority
           <select className="select" value={task.priority} onChange={(e) => set({ priority: e.target.value })}>
-            {Object.entries(PRIORITIES).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
+            {Object.entries(PRIORITIES).map(([k, p]) => <option key={k} value={k}>{p.label} · {p.hint}</option>)}
           </select></label>
         <label className="field">Due date<input className="input" type="date" value={task.due_date || ''} onChange={(e) => set({ due_date: e.target.value || null })} /></label>
         <label className="field">Time (optional)<input className="input" type="time" value={task.due_time || ''} onChange={(e) => set({ due_time: e.target.value || null })} /></label>
@@ -129,7 +130,7 @@ function Overview({ task, ctx, set, actions, sc }) {
         <EditText multiline className="textarea" value={task.notes} placeholder="Context, links, anything worth remembering…" onCommit={(v) => set({ notes: v })} />
       </label>
       <div className="row">
-        <button className="btn sm" style={running ? { background: 'rgba(198,244,50,.12)', borderColor: '#5A6B1F', color: '#C6F432' } : null}
+        <button className="btn sm" style={running ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-line)', color: 'var(--accent)' } : null}
           onClick={() => set(running ? stopTimer(task) : { timer_started_at: new Date().toISOString(), status: task.status === 'done' ? 'in_progress' : task.status === 'next' ? 'in_progress' : task.status })}>
           {running ? '● Timer running · Stop' : 'Start timer'}
         </button>
@@ -152,7 +153,7 @@ function Steps({ task, set }) {
   const add = () => { if (!draft.trim()) return; save([...steps, { text: draft.trim(), done: false }]); setDraft(''); };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 600 }}>
-      <div className="bar" style={{ height: 5 }}><span style={{ width: steps.length ? (nDone / steps.length) * 100 + '%' : 0, background: '#C6F432' }} /></div>
+      <div className="bar" style={{ height: 5 }}><span style={{ width: steps.length ? (nDone / steps.length) * 100 + '%' : 0, background: 'var(--accent)' }} /></div>
       {steps.map((s, i) => (
         <label key={i} className={'step' + (s.done ? ' done' : '')}>
           <input type="checkbox" checked={s.done} onChange={() => save(steps.map((x, j) => (j === i ? { ...x, done: !x.done } : x)))} />
@@ -181,14 +182,14 @@ function Thread({ task, ctx, actions, thread }) {
         return (
           <div key={u.id} className="msg">
             <Avatar member={m} size={30} />
-            <div className="body"><span style={{ fontSize: 13, color: '#ECEDEE' }}><b>{m ? m.name : 'Someone'}</b> <span className="muted" style={{ fontSize: 12 }}>{ago(u.created_at)}</span></span><span>{u.body}</span></div>
+            <div className="body"><span style={{ fontSize: 13, color: 'var(--text)' }}><b>{m ? m.name : 'Someone'}</b> <span className="muted" style={{ fontSize: 12 }}>{ago(u.created_at)}</span></span><span>{u.body}</span></div>
           </div>
         );
       })}
       <label className="row" style={{ flexWrap: 'nowrap' }}>
         <span className="sr">Post an update</span>
         <input className="input" style={{ height: 40 }} value={draft} placeholder="Post an update, or @mention someone…" onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && post()} />
-        <button className="btn sm" style={{ height: 40, background: '#ECEDEE', color: '#0B0C0F', borderColor: '#ECEDEE' }} onClick={post}>Post</button>
+        <button className="btn sm" style={{ height: 40, background: 'var(--text)', color: 'var(--accent-ink)', borderColor: 'var(--text)' }} onClick={post}>Post</button>
       </label>
     </div>
   );
@@ -215,9 +216,9 @@ function Send({ task, ctx, actions }) {
       </div>
       <label className="field">What should it say?<input className="input" style={{ height: 42, fontSize: 14 }} value={o.ask} onChange={up('ask')} placeholder="e.g. share the December report and ask for a call on Friday" /></label>
       <div className="aibox">
-        <span style={{ fontSize: 12, color: '#CFC8FF' }}>Claude gets the whole task as context: business, people, steps, notes and the latest updates.</span>
+        <span style={{ fontSize: 12, color: 'var(--accent)' }}>Claude gets the whole task as context: business, people, steps, notes and the latest updates.</span>
         <div className="row">
-          <a className="btn sm violet-solid" href={claudeUrl(prompt)} target="_blank" rel="noopener noreferrer">✦ Write it in Claude</a>
+          <a className="btn sm violet-solid" href={claudeUrl(prompt)} target="_blank" rel="noopener noreferrer"><Icon name="spark" size={15} />Write it in Claude</a>
           <button className="btn sm violet" onClick={copy}>{copied ? 'Prompt copied ✓' : 'Copy prompt'}</button>
         </div>
       </div>

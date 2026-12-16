@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import TaskCard, { Avatar, EditText, ago, ConfirmButton } from './TaskCard.jsx';
-import { COLORS, PERSON_COLORS, PRIORITIES, STATUSES, byScore, dueInfo, parseQuickAdd, planPrompt, claudeUrl, score, ls } from './logic.js';
+import TaskCard, { Avatar, EditText, ago, ConfirmButton, stopTimer } from './TaskCard.jsx';
+import Icon, { STATUS_ICON } from './Icon.jsx';
+import { COLORS, PERSON_COLORS, PRIORITIES, STATUSES, byScore, dueInfo, parseQuickAdd, planPrompt, claudeUrl, score, ls, addDays, prioWord } from './logic.js';
 import { isCloud } from './store.js';
 
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -27,31 +28,60 @@ export function Home({ ctx, actions, go, openTask, openNew, state }) {
     actions.addUpdate(t.id, 'Done: ' + steps[i].text);
   };
 
+  const [pin, setPin] = useFocusPin(me);
+  const [sheet, setSheet] = useState(null);
+  const pinned = pin ? open.find((t) => t.id === pin) : null;
+  const focus = pinned || top;
+  const pool = (mine.length ? mine : open).filter((t) => !focus || t.id !== focus.id);
+  const queue = pool.slice(0, 3);
+  const sheetTask = sheet && tasks.find((t) => t.id === sheet);
+
   return (
     <>
       <header className="homehead">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-          <span className="sub">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
-          <h1 className="greet">{greet()}, {firstName(me)}</h1>
+          <span className="sub">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })} · {greet()}, {firstName(me)}</span>
+          <h1 className="greet">Now</h1>
           <div className="statline">
             <span className={dueToday.length ? 'stat hot' : 'stat'}><b>{dueToday.length}</b> due today</span>
+            <span className="stat"><b>{open.filter((t) => t.status === 'in_progress').length}</b> in progress</span>
             <span className="stat"><b>{waiting}</b> waiting on others</span>
-            <span className="stat"><b>{withTeam}</b> with your team</span>
+            {withTeam > 0 && <span className="stat"><b>{withTeam}</b> with your team</span>}
           </div>
         </div>
         <div className="homeactions">
-          {open.length > 0 && <a className="btn violet" href={claudeUrl(planPrompt(open, ctx))} target="_blank" rel="noopener noreferrer">✦ Plan my day with Claude</a>}
-          {me.role === 'owner' && <button className="btn" onClick={() => go('gst')}>₹ GST</button>}
-          <button className="btn" onClick={() => go('settings')} aria-label="Settings">⚙</button>
+          {open.length > 0 && <a className="btn" href={claudeUrl(planPrompt(open, ctx))} target="_blank" rel="noopener noreferrer"><Icon name="spark" size={16} />Plan my day with Claude</a>}
+          {me.role === 'owner' && <button className="btn mobile-only" onClick={() => go('gst')} aria-label="GST"><Icon name="rupee" size={18} /><span className="gstlabel">GST</span></button>}
+          <button className="btn mobile-only" onClick={() => go('settings')} aria-label="Settings"><Icon name="settings" size={18} /></button>
         </div>
       </header>
 
-      {/* New HQ: the checklist comes first. Once there is work, the next move and the board lead and the checklist waits below. */}
       {!top && <GettingStarted ctx={ctx} state={state} go={go} openNew={openNew} />}
 
-      {top ? <NextMove t={top} ctx={ctx} onDone={() => stepDone(top)} onOpen={() => openTask(top.id)} onSend={() => openTask(top.id, 'send')} />
-        : <div className="hero"><span className="eyebrow">Your next move</span><span className="big">Nothing open. Add your first task.</span>
-          <div><button className="btn lime" onClick={() => openNew({})}>+ Add a task</button></div></div>}
+      {focus ? (
+        <div className="nowgrid">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            <FocusCard t={focus} ctx={ctx} actions={actions} pinned={Boolean(pinned)} onUnpin={() => setPin(null)}
+              onStepDone={() => stepDone(focus)} onOpen={() => openTask(focus.id)} onSend={() => openTask(focus.id, 'send')}
+              onChange={() => setSheet(focus.id)} onSkip={queue[0] ? () => setPin(queue[0].id) : null} />
+            {queue.length > 0 && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-label="Up next">
+                <div className="row" style={{ justifyContent: 'space-between' }}><h2>Up next</h2><button className="btn sm ghost" onClick={() => go('tasks')}>All tasks<Icon name="chevron" size={14} /></button></div>
+                <div className="queue">
+                  {queue.map((t) => <QueueCard key={t.id} t={t} ctx={ctx} onOpen={() => openTask(t.id)} onFocus={() => setPin(t.id)} onChange={() => setSheet(t.id)} />)}
+                </div>
+              </section>
+            )}
+          </div>
+          <BusinessRank ctx={ctx} go={go} />
+        </div>
+      ) : (
+        <div className="focuscard"><span className="eyebrow">Focus · now</span><span className="big">Nothing open. Add your first task.</span>
+          <div><button className="btn lime" onClick={() => openNew({})}><Icon name="plus" size={16} />Add a task</button></div></div>
+      )}
+
+      {sheetTask && <TaskQuickSheet t={sheetTask} ctx={ctx} actions={actions} openTask={openTask} onClose={() => setSheet(null)}
+        isFocus={focus && focus.id === sheetTask.id} onFocus={() => setPin(sheetTask.id)} />}
 
       <HomeBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} />
 
@@ -65,9 +95,9 @@ export function Home({ ctx, actions, go, openTask, openNew, state }) {
             return (
               <button key={t.id} className="listbtn" onClick={() => openTask(t.id)}>
                 <span className="time" style={{ color: d.color }}>{d.n !== null && d.n <= 0 ? (t.due_time || d.label) : 'Ongoing'}</span>
-                <span className="stripe" style={{ background: b ? b.color : '#4A4F5C' }} />
+                <span className="stripe" style={{ background: b ? b.color : 'var(--line-3)' }} />
                 <span className="two"><b>{t.title}</b><small>{b ? b.name : 'No business'} · {w ? w.name : 'Unassigned'}</small></span>
-                <span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span>
+                <span className="pr" style={{ background: pr.bg, color: pr.fg }}>{pr.word}</span>
               </button>);
           })}
         </section>
@@ -131,7 +161,7 @@ function GettingStarted({ ctx, state, go, openNew }) {
         {steps.map((x) => (
           <button key={x.title} className="checkrow" onClick={x.act}>
             <span className={'tick' + (x.done ? ' on' : '')}>{x.done ? '✓' : ''}</span>
-            <span className="two"><b style={x.done ? { color: '#8A8F98', textDecoration: 'line-through' } : null}>{x.title}</b><small>{x.sub}</small></span>
+            <span className="two"><b style={x.done ? { color: 'var(--faint)', textDecoration: 'line-through' } : null}>{x.title}</b><small>{x.sub}</small></span>
             {!x.done && <span className="muted">→</span>}
           </button>
         ))}
@@ -148,29 +178,180 @@ export function bizStats(b, tasks) {
   return { total: ts.length, open: open.length, done, urgent, pct: ts.length ? Math.round((done / ts.length) * 100) : 0, next: open[0] ? (open[0].next_step || open[0].title) : 'Nothing open' };
 }
 
-function NextMove({ t, ctx, onDone, onOpen, onSend }) {
+/* Pinned focus: you can override the automatic order and say "this one now". Shared between Now, Board and Tasks. */
+export function useFocusPin(me) {
+  const key = 'empirehq:focus:' + (me ? me.id : '');
+  const [pin, setPinState] = useState(() => ls.get(key, '') || null);
+  useEffect(() => {
+    const h = () => setPinState(ls.get(key, '') || null);
+    window.addEventListener('hq-focus', h);
+    return () => window.removeEventListener('hq-focus', h);
+  }, [key]);
+  const setPin = (id) => { ls.set(key, id || ''); setPinState(id || null); window.dispatchEvent(new Event('hq-focus')); };
+  return [pin, setPin];
+}
+
+function useTick(on) {
+  const [, setN] = useState(0);
+  useEffect(() => { if (!on) return undefined; const i = setInterval(() => setN((n) => n + 1), 1000); return () => clearInterval(i); }, [on]);
+}
+const mmss = (sec) => { const m = Math.floor(sec / 60); const s2 = sec % 60; return (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s2).padStart(2, '0'); };
+
+export function PrioChip({ p, onClick }) {
+  const pr = PRIORITIES[p] || PRIORITIES.P3;
+  const body = <>{p === 'P1' && <Icon name="flame" size={13} />}{pr.word}</>;
+  return onClick
+    ? <button type="button" className="pr prbtn" style={{ background: pr.bg, color: pr.fg }} onClick={onClick} aria-label={'Priority: ' + pr.word + '. Change'}>{body}</button>
+    : <span className="pr" style={{ background: pr.bg, color: pr.fg }}>{body}</span>;
+}
+export function StatusChip({ status, onClick }) {
+  const st = STATUSES.find((x) => x.id === status) || STATUSES[1];
+  const body = <><Icon name={STATUS_ICON[st.id]} size={14} />{st.label}</>;
+  return onClick
+    ? <button type="button" className="stchip" style={{ color: st.color }} onClick={onClick} aria-label={'Status: ' + st.label + '. Change'}>{body}</button>
+    : <span className="stchip" style={{ color: st.color }}>{body}</span>;
+}
+
+function FocusCard({ t, ctx, actions, pinned, onUnpin, onStepDone, onOpen, onSend, onChange, onSkip }) {
   const b = ctx.businesses.find((x) => x.id === t.business_id);
   const req = ctx.members.find((x) => x.id === t.requester_id);
   const steps = t.steps || []; const n = steps.filter((s) => s.done).length; const d = dueInfo(t);
+  const cur = steps.findIndex((s) => !s.done);
+  const running = Boolean(t.timer_started_at);
+  useTick(running);
+  const elapsed = running ? Math.max(0, Math.round((Date.now() - new Date(t.timer_started_at).getTime()) / 1000)) : 0;
+  const toggleStep = (i) => {
+    const next = steps.map((s, j) => (j === i ? { ...s, done: !s.done } : s));
+    const nx = next.find((s) => !s.done);
+    actions.updateTask(t.id, { steps: next, next_step: nx ? nx.text : t.next_step, status: t.status === 'next' ? 'in_progress' : t.status });
+  };
+  const timer = () => actions.updateTask(t.id, running ? stopTimer(t) : { timer_started_at: new Date().toISOString(), status: t.status === 'in_progress' ? t.status : 'in_progress' });
   return (
-    <section className="hero" aria-label="Your next move">
-      <div className="row"><span className="eyebrow">Your next move</span><span className="sub" style={{ fontSize: 12 }}>highest score · {score(t).value.toFixed(1)}</span></div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <span className="big">{t.next_step || 'Decide the next step for this task'}</span>
-        <span style={{ color: '#C9CDD4' }}>for <b style={{ color: '#fff' }}>{t.title}</b></span>
+    <section className="focuscard" aria-label="Your focus now">
+      <div className="row" style={{ justifyContent: 'space-between', gap: 10 }}>
+        <span className="eyebrow"><Icon name={pinned ? 'pin' : 'live'} size={14} />{pinned ? 'Focus · pinned by you' : 'Focus · now'}
+          {pinned && <button type="button" className="linkbtn" style={{ marginLeft: 8, fontSize: 12, textTransform: 'none', letterSpacing: 0 }} onClick={onUnpin}>Unpin (back to auto)</button>}</span>
+        <span className="row" style={{ gap: 6 }}>
+          <PrioChip p={t.priority} onClick={onChange} />
+          <button type="button" className="duechip" style={{ color: d.color }} onClick={onChange} aria-label={d.full + '. Change'}><Icon name="cal" size={13} />{d.label}</button>
+          <StatusChip status={t.status} onClick={onChange} />
+        </span>
       </div>
-      <div className="row">
-        <span className="chip"><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
-        <span className="chip">Asked by {req ? (req.id === ctx.me.id ? 'you' : req.name) : 'you'}</span>
-        <span className="chip" style={{ color: d.color }}>{d.full}</span>
-        {steps.length > 0 && <span className="chip">Step {Math.min(n + 1, steps.length)} of {steps.length}</span>}
-      </div>
-      <div className="row">
-        <button className="btn lime" onClick={onDone}>✓ {steps.some((s) => !s.done) ? 'Step done' : 'Mark done'}</button>
-        <button className="btn" onClick={onOpen}>Open task</button>
-        <button className="btn violet" onClick={onSend}>✦ Write with Claude</button>
+      <h2 className="focustitle"><button type="button" className="linkplain" onClick={onOpen}>{t.title}</button></h2>
+      <span className="sub" style={{ fontSize: 14 }}>
+        <span className="sq" style={{ background: b ? b.color : 'var(--line-3)', marginRight: 6, display: 'inline-block' }} />{b ? b.name : 'No business'} · asked by {req ? (req.id === ctx.me.id ? 'you' : req.name) : 'you'}{steps.length ? ' · step ' + Math.min(n + 1, steps.length) + ' of ' + steps.length : ''}
+      </span>
+      {steps.length > 0 ? (
+        <ol className="focussteps">
+          {steps.map((s, i) => (
+            <li key={i}>
+              <button type="button" className={'focusstep' + (i === cur ? ' cur' : '') + (s.done ? ' done' : '')} onClick={() => toggleStep(i)} aria-pressed={s.done}>
+                <span className="fsbox">{s.done && <Icon name="check" size={12} stroke={3} />}</span>
+                <span className="fstext">{s.text}</span>
+                {i === cur && <span className="fsnow">Now</span>}
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <div className="fsnext">
+          <span className="eyebrow" style={{ fontSize: 11 }}>Next step</span>
+          <EditText className="input" value={t.next_step} placeholder="What exactly is the next thing to do?" ariaLabel="Next step" onCommit={(v) => actions.updateTask(t.id, { next_step: v })} />
+        </div>
+      )}
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn lime btn-lg" onClick={onStepDone}><Icon name="check" size={18} />{steps.some((s) => !s.done) ? 'Step done' : 'Mark task done'}</button>
+        <button className={'btn btn-lg' + (running ? ' running' : '')} onClick={timer}><Icon name={running ? 'stop' : 'timer'} size={18} />{running ? 'Stop · ' + mmss(elapsed) : 'Start focus timer'}</button>
+        <button className="btn btn-lg" onClick={onSend}><Icon name="spark" size={18} />Write with Claude</button>
+        <span style={{ flex: 1 }} />
+        <button className="btn ghost" onClick={onChange}><Icon name="edit" size={16} />Change</button>
+        {onSkip && <button className="btn ghost" onClick={onSkip}>Next task<Icon name="skip" size={16} /></button>}
       </div>
     </section>
+  );
+}
+
+function QueueCard({ t, ctx, onOpen, onFocus, onChange }) {
+  const b = ctx.businesses.find((x) => x.id === t.business_id); const d = dueInfo(t);
+  return (
+    <article className="qcard">
+      <span className="row" style={{ gap: 6, fontSize: 12, color: 'var(--muted)', flexWrap: 'nowrap' }}><span className="sq" style={{ background: b ? b.color : 'var(--line-3)' }} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b ? b.name : 'No business'}</span></span>
+      <button type="button" className="qtitle" onClick={onOpen}>{t.title}</button>
+      <span className="row" style={{ gap: 8 }}><PrioChip p={t.priority} onClick={onChange} /><span className="duechip static" style={{ color: d.color }}><Icon name="cal" size={13} />{d.label}</span>{t.status !== 'next' && <StatusChip status={t.status} />}</span>
+      <span className="row" style={{ gap: 6, marginTop: 'auto' }}>
+        <button className="btn sm" onClick={onFocus}><Icon name="pin" size={14} />Focus on this</button>
+        <button className="btn sm ghost" onClick={onChange} aria-label={'Change ' + t.title}><Icon name="edit" size={14} />Change</button>
+      </span>
+    </article>
+  );
+}
+
+function BusinessRank({ ctx, go }) {
+  const { cols, quiet } = businessColumns(ctx, 'smart');
+  return (
+    <aside className="bizrank" aria-label="Businesses, busiest first">
+      <h2>Businesses <span className="sub" style={{ fontWeight: 400 }}>· busiest first</span></h2>
+      {cols.map((c) => { const total = c.items.length + c.done;
+        return (
+          <button key={c.key} type="button" className="bizrow" onClick={() => c.key !== '_none' && go('tasks', { biz: c.key })}>
+            <span className="row" style={{ gap: 8, flexWrap: 'nowrap', fontWeight: 700, fontSize: 14 }}><span className="sq" style={{ width: 9, height: 9, background: c.color }} /><span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span><Icon name="chevron" size={14} /></span>
+            <span className="meter"><span style={{ width: (total ? Math.round((c.done / total) * 100) : 0) + '%', background: c.color }} /></span>
+            <span className="colmeta">
+              {c.live > 0 && <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{c.live} in progress</span>}
+              {c.due > 0 && <span style={{ color: 'var(--red)', fontWeight: 600 }}>{c.due} due</span>}
+              <span>{c.items.length} open</span>
+            </span>
+          </button>);
+      })}
+      {quiet.length > 0 && <span className="sub" style={{ fontSize: 12 }}>Nothing open: {quiet.map((q) => q.name).join(', ')}</span>}
+    </aside>
+  );
+}
+
+/* The one place to change a task fast: priority, status, due date, business, focus. Works with a tap on phones. */
+export function TaskQuickSheet({ t, ctx, actions, openTask, onClose, isFocus, onFocus }) {
+  const set = (patch) => actions.updateTask(t.id, patch);
+  const d = dueInfo(t);
+  const DUE = [['Today', 0], ['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7]];
+  return (
+    <Sheet title={t.title} onClose={onClose} labelId="qs-title">
+      {onFocus && (
+        <button className={'sheetbtn' + (isFocus ? ' on' : '')} aria-pressed={Boolean(isFocus)} onClick={() => { onFocus(); onClose(); }}>
+          <Icon name="pin" size={18} />{isFocus ? 'This is your focus now' : 'Make this my focus now'}<span className="sub" style={{ marginLeft: 'auto', fontWeight: 500 }}>overrides the auto order</span>
+        </button>)}
+      <div className="field">How important?
+        <div className="sheetgrid">
+          {Object.entries(PRIORITIES).map(([k, p]) => (
+            <button key={k} className={'sheetbtn' + (t.priority === k ? ' on' : '')} aria-pressed={t.priority === k} onClick={() => set({ priority: k })}>
+              <span className="pr" style={{ background: p.bg, color: p.fg }}>{k === 'P1' && <Icon name="flame" size={13} />}{p.word}</span><span className="sub" style={{ fontWeight: 500, fontSize: 12 }}>{p.hint}</span>
+            </button>))}
+        </div>
+      </div>
+      <div className="field">Status
+        <div className="sheetgrid">
+          {STATUSES.map((s) => (
+            <button key={s.id} className={'sheetbtn' + (t.status === s.id ? ' on' : '')} aria-pressed={t.status === s.id} onClick={() => set({ status: s.id })}>
+              <span style={{ color: s.color, display: 'inline-flex' }}><Icon name={STATUS_ICON[s.id]} size={18} /></span>{s.label}
+            </button>))}
+        </div>
+      </div>
+      <div className="field">Due <span className="sub" style={{ fontWeight: 400 }}>· now {d.full.toLowerCase()}</span>
+        <div className="row" style={{ gap: 6, marginTop: 4 }}>
+          {DUE.map(([l, n]) => { const v = addDays(n); return <button key={l} className={'pill' + (t.due_date === v ? ' on' : '')} aria-pressed={t.due_date === v} onClick={() => set({ due_date: v })}>{l}</button>; })}
+          <button className={'pill' + (!t.due_date ? ' on' : '')} aria-pressed={!t.due_date} onClick={() => set({ due_date: null })}>No date</button>
+          <input className="input" type="date" aria-label="Pick a date" style={{ width: 170 }} value={t.due_date || ''} onChange={(e) => set({ due_date: e.target.value || null })} />
+        </div>
+      </div>
+      <div className="field">Business
+        <div className="sheetlist">
+          {ctx.businesses.map((b) => <button key={b.id} className={'sheetbtn' + (t.business_id === b.id ? ' on' : '')} aria-pressed={t.business_id === b.id} onClick={() => set({ business_id: b.id })}><span className="sq" style={{ width: 10, height: 10, background: b.color }} />{b.name}{t.business_id === b.id && <span style={{ marginLeft: 'auto', display: 'inline-flex' }}><Icon name="check" size={16} /></span>}</button>)}
+        </div>
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn lime" onClick={onClose}><Icon name="check" size={16} />Done editing</button>
+        <button className="btn" onClick={() => { onClose(); openTask(t.id); }}>Open full task</button>
+      </div>
+    </Sheet>
   );
 }
 
@@ -180,6 +361,9 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
   const [group, setGroup] = useState(() => ls.get('empirehq:group', 'business'));
   const [collapsed, setCollapsed] = useState({ done: true });
   const [draft, setDraft] = useState('');
+  const [sheet, setSheet] = useState(null);
+  const [pin, setPin] = useFocusPin(me);
+  const sheetTask = sheet && tasks.find((t) => t.id === sheet);
   const inputRef = useRef(null);
   useEffect(() => { ls.set('empirehq:group', group); }, [group]);
   useEffect(() => { if (focusSignal && inputRef.current) inputRef.current.focus(); }, [focusSignal]);
@@ -190,9 +374,9 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
   let groups;
   if (group === 'status') groups = STATUSES.map((s) => ({ key: s.id, name: s.label, color: s.color, items: s.id === 'done' ? doneT : openT.filter((t) => t.status === s.id) }));
   else if (group === 'person') groups = [...members.map((m) => ({ key: 'p' + m.id, name: m.id === me.id ? m.name + ' (you)' : m.name, color: m.color, items: openT.filter((t) => t.assignee_id === m.id) })),
-    { key: 'none', name: 'Unassigned', color: '#4A4F5C', items: openT.filter((t) => !t.assignee_id) }, { key: 'done', name: 'Done', color: '#4ADE80', items: doneT }];
+    { key: 'none', name: 'Unassigned', color: 'var(--line-3)', items: openT.filter((t) => !t.assignee_id) }, { key: 'done', name: 'Done', color: 'var(--ok)', items: doneT }];
   else groups = [...businesses.map((b) => ({ key: 'b' + b.id, name: b.name, color: b.color, items: openT.filter((t) => t.business_id === b.id) })),
-    { key: 'nobiz', name: 'No business', color: '#4A4F5C', items: openT.filter((t) => !t.business_id) }, { key: 'done', name: 'Done', color: '#4ADE80', items: doneT }];
+    { key: 'nobiz', name: 'No business', color: 'var(--line-3)', items: openT.filter((t) => !t.business_id) }, { key: 'done', name: 'Done', color: 'var(--ok)', items: doneT }];
   groups = groups.filter((g) => g.items.length);
 
   const add = () => {
@@ -227,7 +411,7 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
             placeholder={current ? `Quick add to ${current.name}…` : 'Quick add a task…'} />
           <button className={'btn sm' + (draft.trim() ? ' lime' : '')} onClick={add}>Add ↵</button>
         </label>
-        <div className="hints" style={{ fontFamily: 'inherit' }}>Quick add: type and press Enter. Optional shortcuts: <span>tomorrow</span><span>p1</span> (urgent) <span>@name</span> (assign) <span>#business</span></div>
+        <div className="hints" style={{ fontFamily: 'inherit' }}>Quick add: type and press Enter. Optional shortcuts: <span>tomorrow</span><span>urgent</span><span>high</span> <span>@name</span> (assign) <span>#business</span></div>
       </div>
       {groups.length === 0 && <div className="empty">No tasks here yet. Use "+ New task", or type one above and press Enter.</div>}
       {groups.map((g) => {
@@ -235,20 +419,20 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
         return (
           <section key={g.key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <button className="grouphead" onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}>
-              <span style={{ width: 12, color: '#8A8F98' }}>{isCol ? '▸' : '▾'}</span><span className="sq" style={{ width: 9, height: 9, background: g.color }} />{g.name}<span className="n">{g.items.length}</span>
+              <span style={{ width: 14, color: 'var(--faint)', display: 'inline-flex', transform: isCol ? 'none' : 'rotate(90deg)' }}><Icon name="chevron" size={14} /></span><span className="sq" style={{ width: 9, height: 9, background: g.color }} />{g.name}<span className="n">{g.items.length}</span>
             </button>
             {!isCol && g.items.map((t) => (
               <TaskCard key={t.id} task={t} ctx={ctx} actions={actions} open={openId === t.id} tab={openId === t.id ? openTab : 'overview'}
-                onToggle={() => setOpen(openId === t.id ? null : t.id, 'overview')} onTab={(k) => setOpen(t.id, k)} />
+                onToggle={() => setOpen(openId === t.id ? null : t.id, 'overview')} onTab={(k) => setOpen(t.id, k)} onQuick={() => setSheet(t.id)} isFocus={pin === t.id} />
             ))}
           </section>
         );
       })}
+      {sheetTask && <TaskQuickSheet t={sheetTask} ctx={ctx} actions={actions} openTask={(id) => setOpen(id, 'overview')} onClose={() => setSheet(null)} isFocus={pin === sheetTask.id} onFocus={() => setPin(sheetTask.id)} />}
     </>
   );
 }
 
-/* ------------------------------ BOARD ------------------------------ */
 /* ------------------------------ BOARD ------------------------------ */
 // Order inside a column: In progress first, then Up next, then Waiting; ties by priority score.
 const STATUS_RANK = { in_progress: 0, next: 1, waiting: 2, done: 3 };
@@ -266,13 +450,13 @@ function BoardCard({ t, ctx, openTask, show, onMove }) {
       onDragStart={drag ? (e) => { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; } : undefined}>
       <button className="bcard-open" onClick={() => openTask(t.id)} aria-label={'Open ' + t.title}>
         {show === 'business'
-          ? <span className="row" style={{ gap: 6, fontSize: 12, color: '#C9CDD4' }}><span className="sq" style={{ background: b ? b.color : '#4A4F5C' }} />{b ? b.name : 'No business'}</span>
-          : <span className="row" style={{ gap: 6, fontSize: 12, color: st && t.status === 'in_progress' ? '#C6F432' : '#C9CDD4' }}><span className="dot" style={{ width: 7, height: 7, background: st ? st.color : '#4A4F5C' }} />{st ? st.label : t.status}</span>}
+          ? <span className="row" style={{ gap: 6, fontSize: 12, color: 'var(--text-2)' }}><span className="sq" style={{ background: b ? b.color : 'var(--line-3)' }} />{b ? b.name : 'No business'}</span>
+          : <StatusChip status={t.status} />}
         <span style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>{t.title}</span>
-        {t.next_step && t.status !== 'done' && <span style={{ fontSize: 12, color: '#9BA1AD', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
-        <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><span className="pr" style={{ background: pr.bg, color: pr.fg }}>{t.priority}</span><span style={{ flex: 1, fontSize: 12, color: d.color }}>{d.label}</span><Avatar member={w} size={22} /></span>
+        {t.next_step && t.status !== 'done' && <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
+        <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><PrioChip p={t.priority} /><span className="duechip static" style={{ flex: 1, color: d.color }}><Icon name="cal" size={13} />{d.label}</span><Avatar member={w} size={22} /></span>
       </button>
-      {onMove && <button className="cardmove" onClick={() => onMove(t)} aria-label={'Move or change status: ' + t.title} title="Move / change status">⇄</button>}
+      {onMove && <button className="cardmove" onClick={() => onMove(t)} aria-label={'Change priority, status or business: ' + t.title} title="Change priority, status, due or business"><Icon name="edit" size={16} /></button>}
     </div>);
 }
 
@@ -289,23 +473,10 @@ function Sheet({ title, onClose, children, labelId }) {
     </div>);
 }
 
-/* Tap-to-move: the no-drag way to change a card's business or status. */
+/* Board cards open the same quick sheet as Now and Tasks. */
 function MoveSheet({ t, ctx, actions, openTask, onClose }) {
-  const set = (patch) => { actions.updateTask(t.id, patch); onClose(); };
-  return (
-    <Sheet title={t.title} onClose={onClose} labelId="mv-title">
-      <div className="field">Status
-        <div className="sheetgrid">
-          {STATUSES.map((s) => <button key={s.id} className={'sheetbtn' + (t.status === s.id ? ' on' : '')} aria-pressed={t.status === s.id} onClick={() => set({ status: s.id })}><span className="dot" style={{ width: 8, height: 8, background: s.color }} />{s.label}</button>)}
-        </div>
-      </div>
-      <div className="field">Business
-        <div className="sheetlist">
-          {ctx.businesses.map((b) => <button key={b.id} className={'sheetbtn' + (t.business_id === b.id ? ' on' : '')} aria-pressed={t.business_id === b.id} onClick={() => set({ business_id: b.id })}><span className="sq" style={{ width: 10, height: 10, background: b.color }} />{b.name}{t.business_id === b.id && <span style={{ marginLeft: 'auto' }}>✓</span>}</button>)}
-        </div>
-      </div>
-      <button className="btn" onClick={() => { onClose(); openTask(t.id); }}>Open task</button>
-    </Sheet>);
+  const [pin, setPin] = useFocusPin(ctx.me);
+  return <TaskQuickSheet t={t} ctx={ctx} actions={actions} openTask={openTask} onClose={onClose} isFocus={pin === t.id} onFocus={() => setPin(t.id)} />;
 }
 
 /* Manual order of businesses: tap arrows (works on phones), saved to the database so every device sees it. */
@@ -383,7 +554,7 @@ export function businessColumns(ctx, order) {
       top: items.reduce((m, t) => Math.max(m, score(t).value), -Infinity) };
   });
   const loose = open.filter((t) => !t.business_id || !businesses.some((b) => b.id === t.business_id));
-  if (loose.length) cols.push({ key: '_none', name: 'No business', color: '#4A4F5C', position: 9999, items: loose, done: 0, live: loose.filter((t) => t.status === 'in_progress').length, due: 0, top: loose.reduce((m, t) => Math.max(m, score(t).value), -Infinity) });
+  if (loose.length) cols.push({ key: '_none', name: 'No business', color: 'var(--line-3)', position: 9999, items: loose, done: 0, live: loose.filter((t) => t.status === 'in_progress').length, due: 0, top: loose.reduce((m, t) => Math.max(m, score(t).value), -Infinity) });
   if (order === 'mine') return { cols: cols.sort((a, b) => a.position - b.position), quiet: [] };
   // Smart: businesses with work in progress first, then by most urgent task, then by how much is open. Empty ones go to the end.
   const busy = cols.filter((c) => c.items.length).sort((a, b) => (Number(b.live > 0) - Number(a.live > 0)) || (b.top - a.top) || (b.items.length - a.items.length) || (a.position - b.position));
@@ -415,8 +586,8 @@ export function BusinessBoard({ ctx, actions, openTask, openNew, go, only, limit
                   {openNew && c.key !== '_none' && <button className="colplus" title={'New task in ' + c.name} aria-label={'New task in ' + c.name} onClick={() => openNew({ business_id: c.key })}>+</button>}
                 </span>
                 <span className="colmeta">
-                  {c.live > 0 && <span style={{ color: '#C6F432' }}>{c.live} in progress</span>}
-                  {c.due > 0 && <span style={{ color: '#FF8A8A' }}>{c.due} due</span>}
+                  {c.live > 0 && <span style={{ color: 'var(--accent)' }}>{c.live} in progress</span>}
+                  {c.due > 0 && <span style={{ color: 'var(--red)' }}>{c.due} due</span>}
                   <span>{c.items.length} open</span>
                   {c.done > 0 && <span>{c.done} done</span>}
                 </span>
@@ -487,7 +658,7 @@ export function Board({ ctx, actions, biz, openTask, openNew, go }) {
           <h1>Board</h1>
           <span className="sub">{mode === 'business'
             ? (order === 'smart' ? 'Businesses with work in progress come first, then the most urgent. In progress tasks sit at the top of each column.' : 'Your own business order. In progress tasks sit at the top of each column.')
-            : 'Tasks by status. Use ⇄ on a card (or drag it on a computer) to move it.'}</span>
+            : 'Tasks by status. Tap the pencil on a card to change its status, priority or business (or drag it on a computer).'}</span>
         </div>
         <div className="boardctl">
           <div className="seg" role="group" aria-label="Board view">
@@ -543,8 +714,8 @@ export function Inbox({ items, lastRead, markRead, openTask }) {
         <div className="card" style={{ padding: 0, gap: 0 }}>
           {items.map((i) => { const unread = i.at > lastRead;
             return (
-              <button key={i.id} className="listbtn" style={{ margin: 0, width: '100%', padding: '14px 16px', borderRadius: 0, borderBottom: '1px solid #1A1D24' }} onClick={() => openTask(i.task.id, 'thread')}>
-                <span className="dot" style={{ width: 8, height: 8, background: unread ? '#FF6B6B' : 'transparent' }} />
+              <button key={i.id} className="listbtn" style={{ margin: 0, width: '100%', padding: '14px 16px', borderRadius: 0, borderBottom: '1px solid var(--card-2)' }} onClick={() => openTask(i.task.id, 'thread')}>
+                <span className="dot" style={{ width: 8, height: 8, background: unread ? 'var(--red)' : 'transparent' }} />
                 <Avatar member={i.who} size={32} />
                 <span className="two"><span style={{ fontSize: 14, fontWeight: unread ? 600 : 400, whiteSpace: 'pre-wrap' }}><b>{i.who ? i.who.name : 'Someone'}</b> {i.text}</span><small>{i.task.title}</small></span>
                 <span className="sub" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{ago(i.at)}</span>
@@ -652,7 +823,7 @@ function AccountCard({ state, actions, me }) {
       <h2>Account</h2>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}><Avatar member={me} size={34} /><span className="two"><b>{me.name}</b><small>Signed in as {state.session ? state.session.user.email : ''}</small></span></span>
-        <button className="btn sm danger" style={{ border: '1px solid #5C2A2E' }} onClick={actions.signOut}>Sign out</button>
+        <button className="btn sm danger" style={{ border: '1px solid var(--red-line)' }} onClick={actions.signOut}>Sign out</button>
       </div>
       <div className="row" style={{ flexWrap: 'nowrap' }}>
         <input className="input" type="password" autoComplete="new-password" aria-label="New password" placeholder="Set or change password (6+ characters)" value={pw} onChange={(e) => setPw(e.target.value)} />
@@ -672,7 +843,7 @@ export function Palette({ ctx, actions, onClose, openTask, go, openNew }) {
     const s = q.trim().toLowerCase();
     list.push({ key: 'new', label: s ? '+ New task: ' + q.trim() : '+ New task…', run: () => openNew({ title: q.trim() }) });
     ctx.tasks.filter((t) => !s || t.title.toLowerCase().includes(s) || (t.next_step || '').toLowerCase().includes(s)).sort(byScore).slice(0, 8)
-      .forEach((t) => { const b = ctx.businesses.find((x) => x.id === t.business_id); list.push({ key: t.id, label: t.title, sub: b ? b.name : '', color: b ? b.color : '#4A4F5C', done: t.status === 'done', run: () => openTask(t.id) }); });
+      .forEach((t) => { const b = ctx.businesses.find((x) => x.id === t.business_id); list.push({ key: t.id, label: t.title, sub: b ? b.name : '', color: b ? b.color : 'var(--line-3)', done: t.status === 'done', run: () => openTask(t.id) }); });
     [['home', 'Go to Home'], ['tasks', 'Go to Tasks'], ['board', 'Go to Board'], ['inbox', 'Go to Inbox'], ['settings', 'Go to Settings'], ...(ctx.me.role === 'owner' ? [['gst', 'Go to GST manager']] : [])]
       .filter(([, l]) => !s || l.toLowerCase().includes(s)).forEach(([v, l]) => list.push({ key: 'go' + v, label: l, run: () => go(v) }));
     return list;
@@ -692,7 +863,7 @@ export function Palette({ ctx, actions, onClose, openTask, go, openNew }) {
           {items.map((it, k) => (
             <button key={it.key} className={'item' + (k === i ? ' on' : '')} onMouseEnter={() => setI(k)} onClick={() => pick(it)}>
               {it.color ? <span className="sq" style={{ background: it.color }} /> : <span style={{ width: 8 }} />}
-              <span style={{ flex: 1, textDecoration: it.done ? 'line-through' : 'none', color: it.done ? '#8A8F98' : '#ECEDEE' }}>{it.label}</span>
+              <span style={{ flex: 1, textDecoration: it.done ? 'line-through' : 'none', color: it.done ? 'var(--faint)' : 'var(--text)' }}>{it.label}</span>
               {it.sub && <span className="sub" style={{ fontSize: 12 }}>{it.sub}</span>}
             </button>
           ))}

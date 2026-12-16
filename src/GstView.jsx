@@ -1,3 +1,4 @@
+import Icon from './Icon.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmButton } from './TaskCard.jsx';
 import { claudeUrl, todayIso } from './logic.js';
@@ -7,7 +8,7 @@ import {
 } from './gst.js';
 
 const TABS = [['overview', 'Overview'], ['bills', 'Bills & invoices'], ['returns', 'Returns'], ['calendar', 'Due dates'], ['rules', 'Rules'], ['setup', 'Setup']];
-const KIND_COLOR = { sale: '#C6F432', credit_note: '#FFC069', debit_note: '#FFC069', purchase: '#7C9CFF', expense: '#9BA1AD', import_service: '#C38BFF', rcm: '#C38BFF', tcs: '#3DD6C4' };
+const KIND_COLOR = { sale: 'var(--accent)', credit_note: 'var(--warn)', debit_note: 'var(--warn)', purchase: '#7C9CFF', expense: 'var(--muted)', import_service: '#C38BFF', rcm: '#C38BFF', tcs: '#3DD6C4' };
 
 export function defaultProfile(ctx) {
   const ids = ctx.businesses.filter((b) => /empire|loud\s*cousin/i.test(b.name)).map((b) => b.id);
@@ -43,7 +44,7 @@ export default function GstView({ ctx, actions, state, addTask }) {
       <header className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', gap: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <h1>{title}</h1>
-          <span className="sub">{profile.gstin ? <span style={{ fontFamily: 'var(--mono)', color: gstinValid(profile.gstin) ? '#C9CDD4' : '#FF8A8A' }}>{profile.gstin}</span> : 'GSTIN not added yet'}
+          <span className="sub">{profile.gstin ? <span style={{ fontFamily: 'var(--mono)', color: gstinValid(profile.gstin) ? 'var(--text-2)' : 'var(--red)' }}>{profile.gstin}</span> : 'GSTIN not added yet'}
             {' · '}{profile.reg_type === 'composition' ? 'Composition' : 'Regular'} · {profile.filing === 'monthly' ? 'Monthly returns' : 'Quarterly returns, monthly payment (QRMP)'} · {STATES[profile.state_code]}</span>
         </div>
         {tab !== 'rules' && tab !== 'setup' && tab !== 'calendar' && (
@@ -78,7 +79,7 @@ function Stat({ label, value, sub, color }) {
   return (
     <div className="card" style={{ gap: 4, padding: 16 }}>
       <span className="sub" style={{ fontSize: 12 }}>{label}</span>
-      <span style={{ fontSize: 22, fontWeight: 700, color: color || '#ECEDEE', fontFamily: 'var(--mono)', letterSpacing: '-.02em' }}>{value}</span>
+      <span style={{ fontSize: 22, fontWeight: 700, color: color || 'var(--text)', fontFamily: 'var(--mono)', letterSpacing: '-.02em' }}>{value}</span>
       {sub && <span className="sub" style={{ fontSize: 12 }}>{sub}</span>}
     </div>
   );
@@ -91,7 +92,7 @@ function Overview({ sum, checks, cal, filings, openNew, setTab, only2b, setOnly2
   const sorted = [...checks].sort((a, b) => order[a.level] - order[b.level]);
   return (
     <>
-      {!hasProfile && <div className="hero" style={{ borderColor: '#FFC069', background: '#16130A' }}><span className="eyebrow" style={{ color: '#FFC069' }}>First step</span><span className="big" style={{ fontSize: 18 }}>Add your GSTIN, filing type and which businesses are under it.</span><div><button className="btn lime" onClick={() => setTab('setup')}>Open setup</button></div></div>}
+      {!hasProfile && <div className="hero" style={{ borderColor: 'var(--warn)', background: 'var(--warn-soft)' }}><span className="eyebrow" style={{ color: 'var(--warn)' }}>First step</span><span className="big" style={{ fontSize: 18 }}>Add your GSTIN, filing type and which businesses are under it.</span><div><button className="btn lime" onClick={() => setTab('setup')}>Open setup</button></div></div>}
       <div className="row" style={{ gap: 8 }}>
         {['sale', 'purchase', 'expense', 'import_service', 'credit_note', 'tcs'].map((k) => (
           <button key={k} className="btn sm" onClick={() => openNew(k)}><span className="sq" style={{ background: KIND_COLOR[k] }} />+ {KINDS[k].label}</button>
@@ -101,10 +102,10 @@ function Overview({ sum, checks, cal, filings, openNew, setTab, only2b, setOnly2
         <Stat label="GST on your sales" value={inr(sum.outTotal)} sub={inr(sum.totals.b2b + sum.totals.b2c + sum.totals.export) + ' billed (before tax)'} />
         <Stat label="Input credit (ITC)" value={inr(sum.itcTotal)} sub={sum.totals.itcPending ? inr(sum.totals.itcPending) + ' waiting for GSTR-2B' : 'from bills you received'} color="#7C9CFF" />
         <Stat label="Reverse charge (pay in cash)" value={inr(sum.rcmTotal)} sub="foreign software, unregistered rent…" color="#C38BFF" />
-        <Stat label="Estimated cash to pay" value={inr(sum.payTotal)} sub={(sum.tcsTotal ? 'after ' + inr(sum.tcsTotal) + ' TCS credit · ' : '') + (sum.carryTotal ? inr(sum.carryTotal) + ' credit carries forward' : 'nothing carried forward')} color={sum.payTotal ? '#C6F432' : '#4ADE80'} />
+        <Stat label="Estimated cash to pay" value={inr(sum.payTotal)} sub={(sum.tcsTotal ? 'after ' + inr(sum.tcsTotal) + ' TCS credit · ' : '') + (sum.carryTotal ? inr(sum.carryTotal) + ' credit carries forward' : 'nothing carried forward')} color={sum.payTotal ? 'var(--accent)' : 'var(--ok)'} />
       </div>
       <label className="row sub" style={{ fontSize: 12, gap: 8, cursor: 'pointer' }}>
-        <input type="checkbox" checked={only2b} onChange={(e) => setOnly2b(e.target.checked)} style={{ accentColor: '#C6F432' }} />
+        <input type="checkbox" checked={only2b} onChange={(e) => setOnly2b(e.target.checked)} style={{ accentColor: 'var(--accent)' }} />
         Count credit only for bills ticked "in GSTR-2B" (the safe way — the portal blocks credit above GSTR-2B)
       </label>
       <div className="grid">
@@ -115,7 +116,7 @@ function Overview({ sum, checks, cal, filings, openNew, setTab, only2b, setOnly2
             const days = Math.round((new Date(c.due) - new Date(today)) / 86400000);
             return (
               <div key={c.form + c.period} className="row" style={{ flexWrap: 'nowrap', gap: 12 }}>
-                <span className="time" style={{ color: days <= 3 ? '#FF8A8A' : days <= 10 ? '#FFC069' : '#C9CDD4' }}>{new Date(c.due).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+                <span className="time" style={{ color: days <= 3 ? 'var(--red)' : days <= 10 ? 'var(--warn)' : 'var(--text-2)' }}>{new Date(c.due).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
                 <span className="two"><b>{c.label}{c.optional ? ' (optional)' : ''}</b><small>{c.what} · {days === 0 ? 'today' : 'in ' + days + ' days'}</small></span>
               </div>);
           })}
@@ -125,8 +126,8 @@ function Overview({ sum, checks, cal, filings, openNew, setTab, only2b, setOnly2
           {checks.length === 0 && <span className="sub">All clear. Nothing risky found in your entries.</span>}
           {sorted.slice(0, 8).map((c, i) => (
             <button key={i} className="listbtn" style={{ alignItems: 'flex-start', cursor: c.id ? 'pointer' : 'default' }} onClick={() => c.id && openEntry(c.id)}>
-              <span className="dot" style={{ marginTop: 6, background: c.level === 'bad' ? '#FF6B6B' : c.level === 'warn' ? '#FFC069' : '#5FB8FF' }} />
-              <span style={{ fontSize: 13, lineHeight: 1.5, color: '#C9CDD4' }}>{c.text}</span>
+              <span className="dot" style={{ marginTop: 6, background: c.level === 'bad' ? 'var(--red)' : c.level === 'warn' ? 'var(--warn)' : '#5FB8FF' }} />
+              <span style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--text-2)' }}>{c.text}</span>
             </button>
           ))}
         </section>
@@ -161,7 +162,7 @@ function Bills({ ctx, actions, profile, entries, range, perLabel, editing, setEd
             <option value="all">All types</option>
             {Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
           </select>
-          <label className="row sub" style={{ gap: 6, fontSize: 13, cursor: 'pointer' }}><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} style={{ accentColor: '#C6F432' }} />All periods</label>
+          <label className="row sub" style={{ gap: 6, fontSize: 13, cursor: 'pointer' }}><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} style={{ accentColor: 'var(--accent)' }} />All periods</label>
         </div>
         <div className="row"><span className="sub" style={{ fontSize: 12 }}>{list.length} entries · {all ? 'all time' : perLabel}</span><button className="btn sm" onClick={download} disabled={!list.length}>Download CSV for CA</button></div>
       </div>
@@ -174,17 +175,17 @@ function Bills({ ctx, actions, profile, entries, range, perLabel, editing, setEd
           return (
             <article key={e.id} className={'tcard' + (open ? ' open' : '')}>
               <button className="tbtn" style={{ paddingLeft: 16 }} onClick={() => setEditing(open ? null : e.id)} aria-expanded={open}>
-                <span className="time" style={{ color: '#C9CDD4', width: 84 }}>{new Date(e.doc_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}</span>
+                <span className="time" style={{ color: 'var(--text-2)', width: 84 }}>{new Date(e.doc_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}</span>
                 <span className="two">
                   <span className="ttitle" style={{ fontSize: 14 }}>{e.party_name || '(no name)'} {e.doc_no ? <span className="muted" style={{ fontWeight: 400, fontFamily: 'var(--mono)', fontSize: 12 }}>#{e.doc_no}</span> : null}</span>
-                  <span className="tmeta"><span className="row" style={{ gap: 5 }}><span className="sq" style={{ background: KIND_COLOR[e.kind] }} />{KINDS[e.kind].label}{e.supply_type === 'export' && e.kind === 'sale' ? ' · export' : ''}</span>{b && <span>{b.name}</span>}{e.attachment_path ? <span>📎 {e.attachment_name}</span> : <span style={{ color: '#FFC069' }}>no file</span>}</span>
+                  <span className="tmeta"><span className="row" style={{ gap: 5 }}><span className="sq" style={{ background: KIND_COLOR[e.kind] }} />{KINDS[e.kind].label}{e.supply_type === 'export' && e.kind === 'sale' ? ' · export' : ''}</span>{b && <span>{b.name}</span>}{e.attachment_path ? <span>📎 {e.attachment_name}</span> : <span style={{ color: 'var(--warn)' }}>no file</span>}</span>
                 </span>
                 <span style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span style={{ fontFamily: 'var(--mono)', fontSize: 13 }}>{inr(e.taxable)}</span>
                   <span className="sub" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{e.kind === 'tcs' ? 'TCS ' : 'GST '}{inr(tax)}</span>
                 </span>
               </button>
-              {open && <div style={{ borderTop: '1px solid #1E2129' }}><EntryForm key={e.id} existing={e} kind={e.kind} ctx={ctx} actions={actions} profile={profile} entries={entries} onClose={() => setEditing(null)} embedded /></div>}
+              {open && <div style={{ borderTop: '1px solid var(--card-2)' }}><EntryForm key={e.id} existing={e} kind={e.kind} ctx={ctx} actions={actions} profile={profile} entries={entries} onClose={() => setEditing(null)} embedded /></div>}
             </article>
           );
         })}
@@ -254,15 +255,15 @@ function EntryForm({ existing, kind, ctx, actions, profile, entries, onClose, em
 
   const isOut = k.side === 'out';
   return (
-    <div className={embedded ? '' : 'card'} style={{ padding: embedded ? '16px 20px 20px' : 20, display: 'flex', flexDirection: 'column', gap: 14, borderColor: embedded ? undefined : '#3A4220' }}>
+    <div className={embedded ? '' : 'card'} style={{ padding: embedded ? '16px 20px 20px' : 20, display: 'flex', flexDirection: 'column', gap: 14, borderColor: embedded ? undefined : 'var(--accent-line)' }}>
       {!embedded && <div className="row" style={{ justifyContent: 'space-between' }}><h2>New: {k.label}</h2><span className="sub" style={{ fontSize: 12 }}>{k.hint}</span></div>}
 
       {f.kind !== 'tcs' && (
         <div className="aibox" style={{ gap: 8 }}>
-          <span style={{ fontSize: 12, color: '#CFC8FF' }}>Have the bill as a photo or PDF? Let Claude read it: copy the prompt, open Claude, attach the bill, then paste Claude's answer here.</span>
+          <span style={{ fontSize: 12, color: 'var(--accent)' }}>Have the bill as a photo or PDF? Let Claude read it: copy the prompt, open Claude, attach the bill, then paste Claude's answer here.</span>
           <div className="row">
             <button className="btn sm violet" onClick={async () => { try { await navigator.clipboard.writeText(READ_BILL_PROMPT); setMsg('Prompt copied. Paste it in Claude with the bill attached.'); } catch { setMsg('Copy failed — select the prompt in Claude manually.'); } }}>Copy prompt</button>
-            <a className="btn sm violet-solid" href={claudeUrl(READ_BILL_PROMPT)} target="_blank" rel="noopener noreferrer">✦ Open Claude</a>
+            <a className="btn sm violet-solid" href={claudeUrl(READ_BILL_PROMPT)} target="_blank" rel="noopener noreferrer"><Icon name="spark" size={15} />Open Claude</a>
           </div>
           <div className="row" style={{ flexWrap: 'nowrap' }}>
             <input className="input" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Paste Claude's JSON answer here" aria-label="Claude's answer" />
@@ -282,9 +283,9 @@ function EntryForm({ existing, kind, ctx, actions, profile, entries, onClose, em
         <label className="field">{f.kind === 'tcs' ? 'Marketplace' : isOut ? 'Client name' : 'Vendor name'}<input className="input" value={f.party_name} onChange={(e) => set({ party_name: e.target.value })} placeholder={f.kind === 'tcs' ? 'Amazon' : ''} /></label>
         {f.kind !== 'expense' && f.kind !== 'import_service' && (
           <label className="field">{isOut ? 'Client GSTIN (if registered)' : 'Vendor GSTIN'}
-            <input className="input" style={{ fontFamily: 'var(--mono)', borderColor: gstinOk ? undefined : '#FF6B6B' }} value={f.party_gstin} maxLength={15}
+            <input className="input" style={{ fontFamily: 'var(--mono)', borderColor: gstinOk ? undefined : 'var(--red)' }} value={f.party_gstin} maxLength={15}
               onChange={(e) => { const g = e.target.value.toUpperCase(); const patch = { party_gstin: g }; if (g.length >= 2 && STATES[g.slice(0, 2)] && g.slice(0, 2) !== '96') patch.party_state = g.slice(0, 2); set(patch); }} />
-            {!gstinOk && <span style={{ color: '#FF8A8A' }}>This GSTIN doesn't pass the check — recheck it</span>}
+            {!gstinOk && <span style={{ color: 'var(--red)' }}>This GSTIN doesn't pass the check — recheck it</span>}
           </label>
         )}
         {f.kind !== 'tcs' && (
@@ -312,12 +313,12 @@ function EntryForm({ existing, kind, ctx, actions, profile, entries, onClose, em
         {f.kind !== 'expense' && f.kind !== 'tcs' && (manual
           ? <button className="btn sm ghost" onClick={() => { setManual(false); setF((x) => { const t = autoTax(x, profile); return t ? { ...x, ...t } : x; }); }}>↺ Recalculate tax automatically</button>
           : <span>Tax is calculated for you: same state → CGST + SGST, other state → IGST. Edit the amounts to match the bill exactly if needed.</span>)}
-        <span style={{ marginLeft: 'auto', fontFamily: 'var(--mono)', color: '#ECEDEE' }}>Total {inr(total)}</span>
+        <span style={{ marginLeft: 'auto', fontFamily: 'var(--mono)', color: 'var(--text)' }}>Total {inr(total)}</span>
       </div>
 
       {f.kind === 'sale' && f.supply_type === 'export' && (
         <label className="row sub" style={{ gap: 8, fontSize: 13, cursor: 'pointer' }}>
-          <input type="checkbox" checked={f.with_lut !== false} onChange={(e) => set({ with_lut: e.target.checked })} style={{ accentColor: '#C6F432' }} />
+          <input type="checkbox" checked={f.with_lut !== false} onChange={(e) => set({ with_lut: e.target.checked })} style={{ accentColor: 'var(--accent)' }} />
           Export under LUT (no IGST charged). Invoice must say "Supply meant for export under LUT without payment of IGST". Payment must come in foreign currency.
         </label>
       )}
@@ -325,14 +326,14 @@ function EntryForm({ existing, kind, ctx, actions, profile, entries, onClose, em
         <div className="props">
           <label className="field">Input credit<select className="select" value={f.itc} onChange={(e) => set({ itc: e.target.value })}>
             <option value="eligible">Claim credit (used for business)</option><option value="ineligible">No credit (personal, food, car, gifts…)</option></select></label>
-          {f.kind === 'purchase' && <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer', alignSelf: 'end', height: 38 }}><input type="checkbox" checked={!!f.in_2b} onChange={(e) => set({ in_2b: e.target.checked })} style={{ accentColor: '#C6F432' }} />Shows in my GSTR-2B / IMS</label>}
-          <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer', alignSelf: 'end', height: 38 }}><input type="checkbox" checked={!!f.paid} onChange={(e) => set({ paid: e.target.checked, paid_on: e.target.checked ? (f.paid_on || todayIso()) : null })} style={{ accentColor: '#C6F432' }} />Paid</label>
+          {f.kind === 'purchase' && <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer', alignSelf: 'end', height: 38 }}><input type="checkbox" checked={!!f.in_2b} onChange={(e) => set({ in_2b: e.target.checked })} style={{ accentColor: 'var(--accent)' }} />Shows in my GSTR-2B / IMS</label>}
+          <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer', alignSelf: 'end', height: 38 }}><input type="checkbox" checked={!!f.paid} onChange={(e) => set({ paid: e.target.checked, paid_on: e.target.checked ? (f.paid_on || todayIso()) : null })} style={{ accentColor: 'var(--accent)' }} />Paid</label>
           {f.paid && <label className="field">Paid on<input className="input" type="date" value={f.paid_on || ''} onChange={(e) => set({ paid_on: e.target.value })} /></label>}
         </div>
       )}
       {(isOut || f.kind === 'expense') && (
         <div className="props">
-          <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer', height: 38 }}><input type="checkbox" checked={!!f.paid} onChange={(e) => set({ paid: e.target.checked, paid_on: e.target.checked ? (f.paid_on || todayIso()) : null })} style={{ accentColor: '#C6F432' }} />{isOut ? 'Payment received' : 'Paid'}</label>
+          <label className="row" style={{ gap: 8, fontSize: 13, cursor: 'pointer', height: 38 }}><input type="checkbox" checked={!!f.paid} onChange={(e) => set({ paid: e.target.checked, paid_on: e.target.checked ? (f.paid_on || todayIso()) : null })} style={{ accentColor: 'var(--accent)' }} />{isOut ? 'Payment received' : 'Paid'}</label>
           {f.paid && <label className="field">On<input className="input" type="date" value={f.paid_on || ''} onChange={(e) => set({ paid_on: e.target.value })} /></label>}
         </div>
       )}
@@ -356,7 +357,7 @@ function EntryForm({ existing, kind, ctx, actions, profile, entries, onClose, em
 
 /* ------------------------------ RETURNS ------------------------------ */
 function Row({ l, v, strong }) {
-  return <div className="setrow" style={{ justifyContent: 'space-between' }}><span style={{ color: strong ? '#fff' : '#C9CDD4', fontWeight: strong ? 700 : 400 }}>{l}</span><span style={{ fontFamily: 'var(--mono)', fontWeight: strong ? 700 : 500 }}>{v}</span></div>;
+  return <div className="setrow" style={{ justifyContent: 'space-between' }}><span style={{ color: strong ? 'var(--text)' : 'var(--text-2)', fontWeight: strong ? 700 : 400 }}>{l}</span><span style={{ fontFamily: 'var(--mono)', fontWeight: strong ? 700 : 500 }}>{v}</span></div>;
 }
 const heads = (o) => `IGST ${inr(o.igst)} · CGST ${inr(o.cgst)} · SGST ${inr(o.sgst)}`;
 
@@ -427,7 +428,7 @@ function FilingRow({ form, period, filing, actions, amount, label }) {
   return (
     <div className="row" style={{ gap: 8 }}>
       <b style={{ minWidth: 90 }}>{label || form}</b>
-      {filing ? <span style={{ color: '#4ADE80', fontSize: 13 }}>✓ Filed {filing.filed_on || ''} {filing.arn ? '· ARN ' + filing.arn : ''}</span> : <span className="sub" style={{ fontSize: 13 }}>Not filed</span>}
+      {filing ? <span style={{ color: 'var(--ok)', fontSize: 13 }}>✓ Filed {filing.filed_on || ''} {filing.arn ? '· ARN ' + filing.arn : ''}</span> : <span className="sub" style={{ fontSize: 13 }}>Not filed</span>}
       <span style={{ flex: 1 }} />
       <input className="input" style={{ width: 150 }} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Filed on" />
       <input className="input" style={{ width: 180, fontFamily: 'var(--mono)' }} value={arn} placeholder="ARN / CPIN (optional)" onChange={(e) => setArn(e.target.value)} aria-label="ARN" />
@@ -446,16 +447,16 @@ function Calendar({ cal, filings, actions, addTask, today }) {
     <>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="sub">Due dates for your registration. Late returns cost a daily late fee, and late tax costs interest.</span>
-        <label className="row sub" style={{ gap: 6, fontSize: 13, cursor: 'pointer' }}><input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} style={{ accentColor: '#C6F432' }} />Show filed</label>
+        <label className="row sub" style={{ gap: 6, fontSize: 13, cursor: 'pointer' }}><input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} style={{ accentColor: 'var(--accent)' }} />Show filed</label>
       </div>
       <div className="card" style={{ gap: 0, padding: 0 }}>
         {list.map((c) => {
           const f = filings.find((x) => x.form === c.form && x.period === c.period);
           const days = Math.round((new Date(c.due) - new Date(today)) / 86400000);
-          const color = f ? '#4ADE80' : days < 0 ? '#FF8A8A' : days <= 5 ? '#FFC069' : '#C9CDD4';
+          const color = f ? 'var(--ok)' : days < 0 ? 'var(--red)' : days <= 5 ? 'var(--warn)' : 'var(--text-2)';
           const key = c.form + c.period;
           return (
-            <div key={key} style={{ padding: '14px 16px', borderBottom: '1px solid #1A1D24', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div key={key} style={{ padding: '14px 16px', borderBottom: '1px solid var(--card-2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="row" style={{ flexWrap: 'nowrap', gap: 12 }}>
                 <span className="time" style={{ color, width: 90 }}>{new Date(c.due).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}</span>
                 <span className="two"><b>{c.label}{c.optional ? ' · optional' : ''}</b><small>{c.what} · {f ? 'filed' : days < 0 ? Math.abs(days) + ' days overdue' : days === 0 ? 'due today' : 'in ' + days + ' days'}</small></span>
@@ -473,7 +474,7 @@ function Calendar({ cal, filings, actions, addTask, today }) {
 /* ------------------------------ RULES ------------------------------ */
 function Rules({ profile }) {
   const g3b = ['22', '23', '24', '26', '27', '29', '30', '31', '32', '33', '34', '35', '36', '37'].includes(profile.state_code) ? '22nd' : '24th';
-  const S = ({ t, children }) => <section className="card" style={{ gap: 8 }}><h2>{t}</h2><div style={{ fontSize: 14, lineHeight: 1.65, color: '#C9CDD4', display: 'flex', flexDirection: 'column', gap: 6 }}>{children}</div></section>;
+  const S = ({ t, children }) => <section className="card" style={{ gap: 8 }}><h2>{t}</h2><div style={{ fontSize: 14, lineHeight: 1.65, color: 'var(--text-2)', display: 'flex', flexDirection: 'column', gap: 6 }}>{children}</div></section>;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 860 }}>
       <span className="sub">Plain-language rules for a Regular, quarterly-filing proprietorship. Not legal advice. When something is unclear, ask your CA before filing.</span>
@@ -530,16 +531,16 @@ function Setup({ ctx, profile, actions, saved, onDone }) {
         <div className="props">
           <label className="field">Legal name (as on certificate)<input className="input" value={p.legal_name} onChange={up('legal_name')} placeholder="e.g. DEEPANSHU" /></label>
           <label className="field">Trade name<input className="input" value={p.trade_name} onChange={up('trade_name')} placeholder="e.g. DEEPANSHU EMPIRE" /></label>
-          <label className="field">GSTIN<input className="input" style={{ fontFamily: 'var(--mono)', borderColor: ok ? undefined : '#FF6B6B' }} maxLength={15} value={p.gstin}
+          <label className="field">GSTIN<input className="input" style={{ fontFamily: 'var(--mono)', borderColor: ok ? undefined : 'var(--red)' }} maxLength={15} value={p.gstin}
             onChange={(e) => { const g = e.target.value.toUpperCase(); setP((x) => ({ ...x, gstin: g, state_code: g.length >= 2 && STATES[g.slice(0, 2)] ? g.slice(0, 2) : x.state_code })); }} />
-            {!ok && <span style={{ color: '#FF8A8A' }}>Doesn't pass the GSTIN check</span>}</label>
+            {!ok && <span style={{ color: 'var(--red)' }}>Doesn't pass the GSTIN check</span>}</label>
           <label className="field">State<select className="select" value={p.state_code} onChange={up('state_code')}>{Object.entries(STATES).filter(([c]) => c !== '96' && c !== '97').map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select></label>
           <label className="field">Registration type<select className="select" value={p.reg_type} onChange={up('reg_type')}><option value="regular">Regular</option><option value="composition">Composition</option></select></label>
           <label className="field">Return filing<select className="select" value={p.filing} onChange={up('filing')}><option value="qrmp">Quarterly, pay monthly (QRMP)</option><option value="monthly">Monthly</option></select></label>
           <label className="field">GST liable from<input className="input" type="date" value={p.liability_date || ''} onChange={up('liability_date')} /></label>
           <label className="field">Udyam number<input className="input" value={p.udyam} onChange={up('udyam')} placeholder="UDYAM-XX-00-0000000" /></label>
         </div>
-        {p.reg_type === 'composition' && <span style={{ color: '#FFC069', fontSize: 13 }}>This app's tax maths is built for Regular registration. Composition works differently (CMP-08, GSTR-4, no input credit).</span>}
+        {p.reg_type === 'composition' && <span style={{ color: 'var(--warn)', fontSize: 13 }}>This app's tax maths is built for Regular registration. Composition works differently (CMP-08, GSTR-4, no input credit).</span>}
       </section>
       <section className="card">
         <h2>Businesses under this GSTIN</h2>
@@ -548,7 +549,7 @@ function Setup({ ctx, profile, actions, saved, onDone }) {
       </section>
       <section className="card">
         <h2>Exports and invoices</h2>
-        <label className="row" style={{ gap: 8, fontSize: 14, cursor: 'pointer' }}><input type="checkbox" checked={!!p.exports} onChange={up('exports')} style={{ accentColor: '#C6F432' }} />I bill clients outside India</label>
+        <label className="row" style={{ gap: 8, fontSize: 14, cursor: 'pointer' }}><input type="checkbox" checked={!!p.exports} onChange={up('exports')} style={{ accentColor: 'var(--accent)' }} />I bill clients outside India</label>
         <div className="props">
           <label className="field">LUT ARN<input className="input" style={{ fontFamily: 'var(--mono)' }} value={p.lut_arn} onChange={up('lut_arn')} placeholder="AD0904…" /></label>
           <label className="field">LUT for financial year<select className="select" value={p.lut_fy} onChange={up('lut_fy')}><option value="">None filed</option>{[0, 1].map((d) => { const fy = fyOf(todayIso()) + d; return <option key={fy} value={fyLabel(fy)}>{fyLabel(fy)}</option>; })}</select></label>

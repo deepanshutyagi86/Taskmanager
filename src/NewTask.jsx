@@ -65,12 +65,12 @@ export default function NewTaskDialog({ ctx, actions, initial = {}, onClose, onC
           <div className="row" style={{ marginTop: 2 }}>
             {Object.entries(PRIORITIES).map(([k, p]) => (
               <button key={k} type="button" className="pill" onClick={() => set({ priority: k })}
-                style={f.priority === k ? { borderColor: p.fg, background: p.bg, color: p.fg } : null}>{p.label.split(' · ')[1]}</button>
+                style={f.priority === k ? { borderColor: p.fg, background: p.bg, color: p.fg } : null}>{p.label}</button>
             ))}
           </div>
         </div>
 
-        <label className="field" style={{ color: '#C6F432' }}>First step <span className="muted" style={{ fontWeight: 400 }}>(optional, but it's what shows on Home)</span>
+        <label className="field" style={{ color: 'var(--accent)' }}>First step <span className="muted" style={{ fontWeight: 400 }}>(optional, but it's what shows on Home)</span>
           <input className="input" value={f.next_step} placeholder="The very first thing to do, e.g. Pull ROAS from Ads Manager"
             onChange={(e) => set({ next_step: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && save(false)} />
         </label>

@@ -1,20 +1,21 @@
 // Pure helpers: priority score, dates, quick-add parsing, Claude prompts.
 
-export const COLORS = ['#7C9CFF', '#FF9F5A', '#E8C547', '#FF6B6B', '#3DD6C4', '#C38BFF', '#FF7EB6', '#8BD450', '#5FB8FF', '#F2A65A'];
-export const PERSON_COLORS = ['#C6F432', '#5EEAD4', '#FDBA74', '#D8B4FE', '#93C5FD', '#FCA5A5', '#FDE68A', '#A7F3D0'];
+export const COLORS = ['#3B63D9', '#D9622B', '#B98A00', '#C9344E', '#13857F', '#7E44B8', '#C2407E', '#4E8A2E', '#1F7FC4', '#B86E1F'];
+export const PERSON_COLORS = ['#D9C2E3', '#5EEAD4', '#FDBA74', '#D8B4FE', '#93C5FD', '#FCA5A5', '#FDE68A', '#A7F3D0'];
 
 export const PRIORITIES = {
-  P1: { label: 'P1 · Urgent', w: 6, bg: 'rgba(255,107,107,0.15)', fg: '#FF8A8A' },
-  P2: { label: 'P2 · High', w: 3.9, bg: 'rgba(255,181,71,0.15)', fg: '#FFC069' },
-  P3: { label: 'P3 · Normal', w: 1.8, bg: 'rgba(108,180,255,0.15)', fg: '#8CC4FF' },
-  P4: { label: 'P4 · Someday', w: 0, bg: 'rgba(138,143,152,0.18)', fg: '#B4B9C2' }
+  P1: { label: 'Urgent', word: 'Urgent', w: 6, bg: 'var(--red-soft)', fg: 'var(--red)', hint: 'Drop everything' },
+  P2: { label: 'High', word: 'High', w: 3.9, bg: 'var(--warn-soft)', fg: 'var(--warn)', hint: 'Soon, this week' },
+  P3: { label: 'Normal', word: 'Normal', w: 1.8, bg: 'var(--card-2)', fg: 'var(--muted)', hint: 'Regular work' },
+  P4: { label: 'Low', word: 'Low', w: 0, bg: 'transparent', fg: 'var(--faint)', hint: 'Someday, no rush' }
 };
+export const prioWord = (p) => (PRIORITIES[p] || PRIORITIES.P3).word;
 
 export const STATUSES = [
-  { id: 'in_progress', label: 'In progress', color: '#C6F432' },
-  { id: 'next', label: 'Up next', color: '#FFC069' },
-  { id: 'waiting', label: 'Waiting on others', color: '#8A8F98' },
-  { id: 'done', label: 'Done', color: '#4ADE80' }
+  { id: 'in_progress', label: 'In progress', color: 'var(--accent)', icon: 'live' },
+  { id: 'next', label: 'Up next', color: 'var(--muted)', icon: 'next' },
+  { id: 'waiting', label: 'Waiting on others', color: 'var(--warn)', icon: 'wait' },
+  { id: 'done', label: 'Done', color: 'var(--ok)', icon: 'check' }
 ];
 export const statusLabel = (id) => (STATUSES.find((s) => s.id === id) || STATUSES[1]).label;
 
@@ -41,15 +42,15 @@ export const daysUntil = (iso) => {
 export function dueInfo(task) {
   const n = daysUntil(task.due_date);
   const t = task.due_time ? ', ' + task.due_time : '';
-  if (n === null) return { label: 'No date', full: 'No due date', color: '#8A8F98', pts: 0, n };
-  if (n < 0) return { label: n === -1 ? 'Yesterday' : Math.abs(n) + 'd overdue', full: 'Overdue by ' + Math.abs(n) + (Math.abs(n) === 1 ? ' day' : ' days'), color: '#FF8A8A', pts: 13, n };
-  if (n === 0) return { label: 'Today' + (task.due_time ? ' ' + task.due_time : ''), full: 'Due today' + t, color: '#FF8A8A', pts: 11, n };
-  if (n === 1) return { label: 'Tomorrow', full: 'Due tomorrow' + t, color: '#FFC069', pts: 9, n };
+  if (n === null) return { label: 'No date', full: 'No due date', color: 'var(--faint)', pts: 0, n };
+  if (n < 0) return { label: n === -1 ? 'Yesterday' : Math.abs(n) + 'd overdue', full: 'Overdue by ' + Math.abs(n) + (Math.abs(n) === 1 ? ' day' : ' days'), color: 'var(--red)', pts: 13, n };
+  if (n === 0) return { label: 'Today' + (task.due_time ? ' ' + task.due_time : ''), full: 'Due today' + t, color: 'var(--red)', pts: 11, n };
+  if (n === 1) return { label: 'Tomorrow', full: 'Due tomorrow' + t, color: 'var(--warn)', pts: 9, n };
   const d = new Date(task.due_date + 'T00:00');
   const nice = d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-  if (n <= 3) return { label: nice, full: 'Due ' + nice + t, color: '#C9CDD4', pts: 6, n };
-  if (n <= 7) return { label: nice, full: 'Due ' + nice + t, color: '#B4B9C2', pts: 3, n };
-  return { label: nice, full: 'Due ' + nice + t, color: '#8A8F98', pts: 1, n };
+  if (n <= 3) return { label: nice, full: 'Due ' + nice + t, color: 'var(--text-2)', pts: 6, n };
+  if (n <= 7) return { label: nice, full: 'Due ' + nice + t, color: 'var(--muted)', pts: 3, n };
+  return { label: nice, full: 'Due ' + nice + t, color: 'var(--faint)', pts: 1, n };
 }
 
 // ---- Priority score: higher = do it sooner. Shown to the user with a "why" line. ----
@@ -61,7 +62,7 @@ export function score(task) {
   const waiting = task.status === 'waiting' ? -5 : 0;
   const parts = [];
   if (due.pts) parts.push(due.label.toLowerCase() + ' +' + due.pts);
-  if (p) parts.push(task.priority + ' +' + p);
+  if (p) parts.push(prioWord(task.priority).toLowerCase() + ' +' + p);
   if (active) parts.push('in progress +4');
   if (waiting) parts.push('waiting −5');
   return { value: due.pts + p + active + waiting, why: parts.join(' · ') || 'no boosts yet' };
@@ -75,6 +76,7 @@ export function parseQuickAdd(raw, businesses, members, defaults) {
   let text = ' ' + raw + ' ';
   const out = { priority: 'P3', due_date: null, assignee_id: defaults.assignee_id, business_id: defaults.business_id };
   text = text.replace(/\s[pP]([1-4])(?=\s)/, (m, n) => { out.priority = 'P' + n; return ' '; });
+  text = text.replace(/\s(urgent|high|low)(?=\s)/i, (m, w) => { out.priority = { urgent: 'P1', high: 'P2', low: 'P4' }[w.toLowerCase()]; return ' '; });
   text = text.replace(/\s(today|tonight)(?=\s)/i, () => { out.due_date = addDays(0); return ' '; });
   text = text.replace(/\s(tomorrow|tmrw|kal)(?=\s)/i, () => { out.due_date = addDays(1); return ' '; });
   text = text.replace(/\snext week(?=\s)/i, () => { out.due_date = addDays(7); return ' '; });

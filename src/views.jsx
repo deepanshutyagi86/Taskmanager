@@ -29,26 +29,33 @@ export function Home({ ctx, actions, go, openTask, openNew, state }) {
 
   return (
     <>
-      <header className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', gap: 12 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <header className="homehead">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
           <span className="sub">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
-          <h1 style={{ fontSize: 32 }}>{greet()}, {firstName(me)}</h1>
-          <span style={{ fontSize: 15, color: '#C9CDD4' }}>{dueToday.length} due today · {waiting} waiting on others · {withTeam} with your team</span>
+          <h1 className="greet">{greet()}, {firstName(me)}</h1>
+          <div className="statline">
+            <span className={dueToday.length ? 'stat hot' : 'stat'}><b>{dueToday.length}</b> due today</span>
+            <span className="stat"><b>{waiting}</b> waiting on others</span>
+            <span className="stat"><b>{withTeam}</b> with your team</span>
+          </div>
         </div>
-        <div className="row">
+        <div className="homeactions">
           {open.length > 0 && <a className="btn violet" href={claudeUrl(planPrompt(open, ctx))} target="_blank" rel="noopener noreferrer">✦ Plan my day with Claude</a>}
           {me.role === 'owner' && <button className="btn" onClick={() => go('gst')}>₹ GST</button>}
           <button className="btn" onClick={() => go('settings')} aria-label="Settings">⚙</button>
         </div>
       </header>
 
-      <GettingStarted ctx={ctx} state={state} go={go} openNew={openNew} />
+      {/* New HQ: the checklist comes first. Once there is work, the next move and the board lead and the checklist waits below. */}
+      {!top && <GettingStarted ctx={ctx} state={state} go={go} openNew={openNew} />}
 
       {top ? <NextMove t={top} ctx={ctx} onDone={() => stepDone(top)} onOpen={() => openTask(top.id)} onSend={() => openTask(top.id, 'send')} />
         : <div className="hero"><span className="eyebrow">Your next move</span><span className="big">Nothing open. Add your first task.</span>
           <div><button className="btn lime" onClick={() => openNew({})}>+ Add a task</button></div></div>}
 
       <HomeBoard ctx={ctx} actions={actions} openTask={openTask} openNew={openNew} go={go} />
+
+      {top && <GettingStarted ctx={ctx} state={state} go={go} openNew={openNew} />}
 
       <div className="grid">
         <section className="card">

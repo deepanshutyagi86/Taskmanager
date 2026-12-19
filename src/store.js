@@ -13,9 +13,9 @@ export const isCloud = Boolean(SUPA_URL && KEY);
 export const supabase = isCloud ? createClient(SUPA_URL, KEY) : null;
 
 const LOCAL_KEY = 'empirehq:local:v1';
-const TABLE = { tasks: 'tasks', updates: 'task_updates', businesses: 'businesses', members: 'workspace_members', gstEntries: 'gst_entries', gstFilings: 'gst_filings' };
+const TABLE = { tasks: 'tasks', updates: 'task_updates', businesses: 'businesses', members: 'workspace_members', gstEntries: 'gst_entries', gstFilings: 'gst_filings', boards: 'boards' };
 const BILL_BUCKET = 'gst-bills';
-const EMPTY = { workspace: null, me: null, members: [], businesses: [], tasks: [], updates: [], gstProfile: null, gstEntries: [], gstFilings: [] };
+const EMPTY = { workspace: null, me: null, members: [], businesses: [], tasks: [], updates: [], gstProfile: null, gstEntries: [], gstFilings: [], boards: [] };
 const now = () => new Date().toISOString();
 
 function readLocal() {
@@ -55,6 +55,10 @@ export function useStore() {
     const bad = [ws, members, businesses, tasks, updates].find((r) => r.error);
     if (bad) return setState((s) => ({ ...s, phase: 'error', error: bad.error.message }));
     const meRow = members.data.find((m) => m.user_id === userId);
+    // Boards live in their own table (supabase/boards.sql). If it isn't created yet, the rest of HQ still works.
+    const bd = await supabase.from('boards').select('*').eq('workspace_id', wsId);
+    const boards = bd.error ? [] : bd.data;
+    const boardsMissing = Boolean(bd.error);
     let gst = { gstProfile: null, gstEntries: [], gstFilings: [] };
     if (ws.data.owner_id === userId) {
       const [gp, ge, gf] = await Promise.all([
@@ -67,7 +71,7 @@ export function useStore() {
     setState((s) => ({
       ...s, session, phase: 'ready', error: null,
       workspace: ws.data, members: members.data, businesses: businesses.data, tasks: tasks.data,
-      updates: updates.data.reverse(), me: meRow, ...gst, ...(recovering.current ? { phase: 'reset' } : {})
+      updates: updates.data.reverse(), me: meRow, ...gst, boards, boardsMissing, ...(recovering.current ? { phase: 'reset' } : {})
     }));
     subscribe(wsId);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -109,8 +113,8 @@ export function useStore() {
   // Save local mode on every change.
   useEffect(() => {
     if (!isCloud && state.phase === 'ready') {
-      const { workspace, me, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings } = state;
-      writeLocal({ workspace, me, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings });
+      const { workspace, me, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings, boards } = state;
+      writeLocal({ workspace, me, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings, boards });
     }
   }, [state]);
 
@@ -161,7 +165,9 @@ export function useStore() {
       ['task_updates', fix(old.updates)],
       ['gst_profile', old.gstProfile ? [{ ...old.gstProfile, workspace_id: ws }] : []],
       ['gst_entries', fix(old.gstEntries).map((e) => ({ ...e, attachment_path: null, attachment_name: null }))],
-      ['gst_filings', fix(old.gstFilings)]
+      ['gst_filings', fix(old.gstFilings)],
+      // parents before children, so box boards find their parent
+      ['boards', fix(old.boards).sort((a, b) => (a.parent_id ? 1 : 0) - (b.parent_id ? 1 : 0))]
     ];
     for (const [table, rows] of steps) {
       if (!rows.length) continue;
@@ -170,6 +176,16 @@ export function useStore() {
     }
     try { localStorage.setItem(LOCAL_KEY + ':imported', new Date().toISOString()); } catch { /* ignore */ }
     await loadWorkspace(session);
+  }
+
+  // Removes boards (and every board opened from their boxes) from local state. The database cascades on its own.
+  function dropBoardsLocal(match) {
+    setState((s) => {
+      const gone = new Set(s.boards.filter(match).map((b) => b.id));
+      let grew = true;
+      while (grew) { grew = false; s.boards.forEach((b) => { if (b.parent_id && gone.has(b.parent_id) && !gone.has(b.id)) { gone.add(b.id); grew = true; } }); }
+      return gone.size ? { ...s, boards: s.boards.filter((b) => !gone.has(b.id)) } : s;
+    });
   }
 
   const actions = {
@@ -215,6 +231,7 @@ export function useStore() {
     },
     deleteTask(id) {
       ref.current.updates.filter((u) => u.task_id === id).forEach((u) => applyLocal('updates', 'delete', u));
+      dropBoardsLocal((b) => b.scope === 'task' && b.ref_id === id);
       write('tasks', 'delete', { id });
     },
     addUpdate(taskId, body) {
@@ -228,6 +245,7 @@ export function useStore() {
     },
     updateBusiness(id, patch) { write('businesses', 'update', { id, ...patch }); },
     deleteBusiness(id) {
+      dropBoardsLocal((b) => b.scope === 'business' && b.ref_id === id);
       ref.current.tasks.filter((t) => t.business_id === id).forEach((t) => applyLocal('tasks', 'upsert', { ...t, business_id: null }));
       write('businesses', 'delete', { id });
     },
@@ -292,6 +310,27 @@ export function useStore() {
       const blob = await idbGet(path); return blob ? URL.createObjectURL(blob) : null;
     },
 
+    // ---------- canvas boards ----------
+    // The board that belongs to a task or a business; made the first time it's opened.
+    ensureBoard({ scope, ref_id, title }) {
+      const found = ref.current.boards.find((b) => b.scope === scope && b.ref_id === ref_id);
+      if (found) return found.id;
+      const row = { id: uid(), workspace_id: ws().id, scope, ref_id, parent_id: null, title: title || '', nodes: [], edges: [], updated_by: me().id, created_at: now(), updated_at: now() };
+      write('boards', 'insert', row);
+      return row.id;
+    },
+    // A board that opens from a box on another board.
+    addChildBoard(parentId, title) {
+      const row = { id: uid(), workspace_id: ws().id, scope: 'box', ref_id: null, parent_id: parentId, title: title || '', nodes: [], edges: [], updated_by: me().id, created_at: now(), updated_at: now() };
+      write('boards', 'insert', row);
+      return row.id;
+    },
+    saveBoard(id, patch) { write('boards', 'update', { id, ...patch, updated_by: me().id, updated_at: now() }); },
+    deleteBoard(id) {
+      dropBoardsLocal((b) => b.id === id, true);
+      if (isCloud) supabase.from('boards').delete().eq('id', id).then((r) => { if (r.error) setState((s) => ({ ...s, notice: 'Could not delete board: ' + r.error.message })); });
+    },
+
     // auth (cloud only)
     signInEmail: (email) => supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } }),
     signInGoogle: () => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }),
@@ -316,15 +355,15 @@ export function useStore() {
 
     // backup (both modes)
     exportJson() {
-      const { workspace, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings } = ref.current;
-      return JSON.stringify({ app: 'empire-hq', version: 2, exported_at: now(), workspace, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings }, null, 2);
+      const { workspace, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings, boards } = ref.current;
+      return JSON.stringify({ app: 'empire-hq', version: 3, exported_at: now(), workspace, members, businesses, tasks, updates, gstProfile, gstEntries, gstFilings, boards }, null, 2);
     },
     importLocal(json) {
       const d = JSON.parse(json);
       if (isCloud || !d.workspace) throw new Error('Import works in this-device mode only.');
       const meRow = d.members.find((m) => m.role === 'owner') || d.members[0];
       setState((s) => ({ ...s, phase: 'ready', workspace: d.workspace, me: meRow, members: d.members, businesses: d.businesses, tasks: d.tasks, updates: d.updates,
-        gstProfile: d.gstProfile || null, gstEntries: d.gstEntries || [], gstFilings: d.gstFilings || [] }));
+        gstProfile: d.gstProfile || null, gstEntries: d.gstEntries || [], gstFilings: d.gstFilings || [], boards: d.boards || [] }));
     }
   };
 

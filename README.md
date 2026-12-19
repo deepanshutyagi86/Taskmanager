@@ -121,6 +121,28 @@ Everything Claude changes leaves a line in the task's thread starting with **✦
 
 The connector only works on the HQ owned by `HQ_OWNER_EMAIL`, and dates use India time.
 
+## Boards (canvas for every task and business)
+
+Every task and every business has its own board: boxes joined by arrows. A "Board" box opens a board of its own, so you can go as deep as you need (business → Instagram → a campaign → a task).
+
+**One-time setup:** Supabase → SQL Editor → New query → paste `supabase/boards.sql` → Run. Until then the app shows a reminder when you open a board. (Sync-off mode needs nothing.)
+
+Open a board from:
+- **Board page:** the layers icon on a business column, or on a task card
+- **Tasks page:** "Board" next to a business name, or "Open board" inside an open task
+- **Now:** "Board" on the focus card, or "Open board" in the Change panel
+- **Search (Ctrl K):** type "board"
+
+Box kinds: Note (`# heading`, `- bullet`, `[ ] to-do`, `**bold**`, links), Checklist, Task (link a real task or make one), Board (opens its own board), Chart (bars or line from your numbers), Number (against a target), Link, Live stats (counts tasks by itself).
+
+Using it:
+- **Laptop:** drag empty space to move around, Ctrl + scroll to zoom. Drag a box to move it, and drag its arrow dot onto another box to connect them. Double-click a Board or Task box to open it. Delete removes the selected box or arrow.
+- **Phone:** opens in **Page** view (every box as a readable list, with "Leads to" links). Switch to **Canvas** to pinch-zoom. Tap a box to edit it; "Draw arrow to another box" then tap the target.
+- With a box selected, **Add box** puts the new one right next to it, with an arrow already drawn.
+- Your phone's Back button steps back through boards, and the path at the top jumps up levels.
+
+Claude can use boards too (connector tools `hq_board` and `hq_board_add`), e.g. *"Lay out the Slightly launch on its business board: a big-picture note and one board per official channel."*
+
 ## GST manager (owner only)
 
 Left sidebar → **Money → Deepanshu Empire · GST**. Only the workspace owner can see it. Team members never see your bills or tax numbers.

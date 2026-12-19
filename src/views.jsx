@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import TaskCard, { Avatar, EditText, ago, ConfirmButton, stopTimer } from './TaskCard.jsx';
+import { useBoardOpener } from './boardctx.js';
 import Icon, { STATUS_ICON } from './Icon.jsx';
 import { COLORS, PERSON_COLORS, PRIORITIES, STATUSES, byScore, dueInfo, parseQuickAdd, planPrompt, claudeUrl, score, ls, addDays, prioWord } from './logic.js';
 import { isCloud } from './store.js';
@@ -213,6 +214,7 @@ export function StatusChip({ status, onClick }) {
 }
 
 function FocusCard({ t, ctx, actions, pinned, onUnpin, onStepDone, onOpen, onSend, onChange, onSkip }) {
+  const boards = useBoardOpener();
   const b = ctx.businesses.find((x) => x.id === t.business_id);
   const req = ctx.members.find((x) => x.id === t.requester_id);
   const steps = t.steps || []; const n = steps.filter((s) => s.done).length; const d = dueInfo(t);
@@ -264,6 +266,7 @@ function FocusCard({ t, ctx, actions, pinned, onUnpin, onStepDone, onOpen, onSen
         <button className={'btn btn-lg' + (running ? ' running' : '')} onClick={timer}><Icon name={running ? 'stop' : 'timer'} size={18} />{running ? 'Stop · ' + mmss(elapsed) : 'Start focus timer'}</button>
         <button className="btn btn-lg" onClick={onSend}><Icon name="spark" size={18} />Write with Claude</button>
         <span style={{ flex: 1 }} />
+        <button className="btn ghost" onClick={() => boards.task(t.id)}><Icon name="layers" size={16} />Board</button>
         <button className="btn ghost" onClick={onChange}><Icon name="edit" size={16} />Change</button>
         {onSkip && <button className="btn ghost" onClick={onSkip}>Next task<Icon name="skip" size={16} /></button>}
       </div>
@@ -310,6 +313,7 @@ function BusinessRank({ ctx, go }) {
 
 /* The one place to change a task fast: priority, status, due date, business, focus. Works with a tap on phones. */
 export function TaskQuickSheet({ t, ctx, actions, openTask, onClose, isFocus, onFocus }) {
+  const boards = useBoardOpener();
   const set = (patch) => actions.updateTask(t.id, patch);
   const d = dueInfo(t);
   const DUE = [['Today', 0], ['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7]];
@@ -350,6 +354,7 @@ export function TaskQuickSheet({ t, ctx, actions, openTask, onClose, isFocus, on
       <div className="row" style={{ gap: 8 }}>
         <button className="btn lime" onClick={onClose}><Icon name="check" size={16} />Done editing</button>
         <button className="btn" onClick={() => { onClose(); openTask(t.id); }}>Open full task</button>
+        <button className="btn" onClick={() => { onClose(); boards.task(t.id); }}><Icon name="layers" size={16} />Open board</button>
       </div>
     </Sheet>
   );
@@ -357,6 +362,7 @@ export function TaskQuickSheet({ t, ctx, actions, openTask, onClose, isFocus, on
 
 /* ------------------------------ TASKS ------------------------------ */
 export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, focusSignal, openNew }) {
+  const boards = useBoardOpener();
   const { tasks, businesses, members, me } = ctx;
   const [group, setGroup] = useState(() => ls.get('empirehq:group', 'business'));
   const [collapsed, setCollapsed] = useState({ done: true });
@@ -418,9 +424,12 @@ export function Tasks({ ctx, actions, biz, setBiz, openId, openTab, setOpen, foc
         const isCol = collapsed[g.key];
         return (
           <section key={g.key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <button className="grouphead" onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}>
-              <span style={{ width: 14, color: 'var(--faint)', display: 'inline-flex', transform: isCol ? 'none' : 'rotate(90deg)' }}><Icon name="chevron" size={14} /></span><span className="sq" style={{ width: 9, height: 9, background: g.color }} />{g.name}<span className="n">{g.items.length}</span>
-            </button>
+            <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+              <button className="grouphead" style={{ flex: 1 }} onClick={() => setCollapsed((c) => ({ ...c, [g.key]: !c[g.key] }))}>
+                <span style={{ width: 14, color: 'var(--faint)', display: 'inline-flex', transform: isCol ? 'none' : 'rotate(90deg)' }}><Icon name="chevron" size={14} /></span><span className="sq" style={{ width: 9, height: 9, background: g.color }} />{g.name}<span className="n">{g.items.length}</span>
+              </button>
+              {ctx.businesses.some((b) => b.id === g.key) && <button className="btn sm ghost" onClick={() => boards.business(g.key)}><Icon name="layers" size={14} />Board</button>}
+            </div>
             {!isCol && g.items.map((t) => (
               <TaskCard key={t.id} task={t} ctx={ctx} actions={actions} open={openId === t.id} tab={openId === t.id ? openTab : 'overview'}
                 onToggle={() => setOpen(openId === t.id ? null : t.id, 'overview')} onTab={(k) => setOpen(t.id, k)} onQuick={() => setSheet(t.id)} isFocus={pin === t.id} />
@@ -441,6 +450,7 @@ export const workOrder = (a, b) => ((STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[
 const finePointer = () => { try { return window.matchMedia('(pointer: fine)').matches; } catch { return true; } };
 
 function BoardCard({ t, ctx, openTask, show, onMove }) {
+  const boards = useBoardOpener();
   const { businesses, members } = ctx;
   const b = businesses.find((x) => x.id === t.business_id); const w = members.find((x) => x.id === t.assignee_id);
   const pr = PRIORITIES[t.priority] || PRIORITIES.P3; const d = dueInfo(t); const st = STATUSES.find((x) => x.id === t.status);
@@ -456,6 +466,7 @@ function BoardCard({ t, ctx, openTask, show, onMove }) {
         {t.next_step && t.status !== 'done' && <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>Next: {t.next_step}</span>}
         <span className="row" style={{ gap: 6, width: '100%', flexWrap: 'nowrap' }}><PrioChip p={t.priority} /><span className="duechip static" style={{ flex: 1, color: d.color }}><Icon name="cal" size={13} />{d.label}</span><Avatar member={w} size={22} /></span>
       </button>
+      <button className="cardmove cardboard" onClick={() => boards.task(t.id)} aria-label={'Open board for ' + t.title} title="Open this task's board"><Icon name="layers" size={16} /></button>
       {onMove && <button className="cardmove" onClick={() => onMove(t)} aria-label={'Change priority, status or business: ' + t.title} title="Change priority, status, due or business"><Icon name="edit" size={16} /></button>}
     </div>);
 }
@@ -563,6 +574,7 @@ export function businessColumns(ctx, order) {
 
 /* One column per business. */
 export function BusinessBoard({ ctx, actions, openTask, openNew, go, only, limit, order = 'smart' }) {
+  const boards = useBoardOpener();
   const [moving, setMoving] = useState(null);
   const boardRef = useRef(null);
   const [over, bind] = useDrop((id, key) => { const t = ctx.tasks.find((x) => x.id === id); const bid = key === '_none' ? null : key; if (t && t.business_id !== bid) actions.updateTask(id, { business_id: bid }); });
@@ -583,6 +595,7 @@ export function BusinessBoard({ ctx, actions, openTask, openNew, go, only, limit
                 <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
                   <span className="sq" style={{ width: 10, height: 10, background: c.color }} />
                   <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                  {c.key !== '_none' && <button className="colplus" title={'Open the ' + c.name + ' board'} aria-label={'Open the ' + c.name + ' board'} onClick={() => boards.business(c.key)}><Icon name="layers" size={15} /></button>}
                   {openNew && c.key !== '_none' && <button className="colplus" title={'New task in ' + c.name} aria-label={'New task in ' + c.name} onClick={() => openNew({ business_id: c.key })}>+</button>}
                 </span>
                 <span className="colmeta">
@@ -606,6 +619,7 @@ export function BusinessBoard({ ctx, actions, openTask, openNew, go, only, limit
                 <span className="sq" style={{ width: 9, height: 9, background: c.color }} />
                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
                 {c.done > 0 && <span className="muted" style={{ fontSize: 12 }}>{c.done} done</span>}
+                <button className="colplus" aria-label={'Open the ' + c.name + ' board'} title={'Open the ' + c.name + ' board'} onClick={() => boards.business(c.key)}><Icon name="layers" size={15} /></button>
                 {openNew && <button className="colplus" aria-label={'New task in ' + c.name} onClick={() => openNew({ business_id: c.key })}>+</button>}
               </div>))}
           </section>)}
@@ -836,6 +850,7 @@ function AccountCard({ state, actions, me }) {
 
 /* ------------------------------ COMMAND PALETTE ------------------------------ */
 export function Palette({ ctx, actions, onClose, openTask, go, openNew }) {
+  const boards = useBoardOpener();
   const [q, setQ] = useState('');
   const [i, setI] = useState(0);
   const items = useMemo(() => {
@@ -844,10 +859,12 @@ export function Palette({ ctx, actions, onClose, openTask, go, openNew }) {
     list.push({ key: 'new', label: s ? '+ New task: ' + q.trim() : '+ New task…', run: () => openNew({ title: q.trim() }) });
     ctx.tasks.filter((t) => !s || t.title.toLowerCase().includes(s) || (t.next_step || '').toLowerCase().includes(s)).sort(byScore).slice(0, 8)
       .forEach((t) => { const b = ctx.businesses.find((x) => x.id === t.business_id); list.push({ key: t.id, label: t.title, sub: b ? b.name : '', color: b ? b.color : 'var(--line-3)', done: t.status === 'done', run: () => openTask(t.id) }); });
+    ctx.businesses.filter((b) => !s || ('board ' + b.name).toLowerCase().includes(s)).slice(0, s ? 6 : 0)
+      .forEach((b) => list.push({ key: 'bb' + b.id, label: 'Open ' + b.name + ' board', color: b.color, run: () => boards.business(b.id) }));
     [['home', 'Go to Home'], ['tasks', 'Go to Tasks'], ['board', 'Go to Board'], ['inbox', 'Go to Inbox'], ['settings', 'Go to Settings'], ...(ctx.me.role === 'owner' ? [['gst', 'Go to GST manager']] : [])]
       .filter(([, l]) => !s || l.toLowerCase().includes(s)).forEach(([v, l]) => list.push({ key: 'go' + v, label: l, run: () => go(v) }));
     return list;
-  }, [q, ctx, actions, openTask, go, openNew]);
+  }, [q, ctx, actions, openTask, go, openNew, boards]);
   const pick = (it) => { if (!it) return; it.run(); onClose(); };
   return (
     <div className="overlay" onMouseDown={onClose}>

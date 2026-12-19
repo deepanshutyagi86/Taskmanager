@@ -283,6 +283,43 @@ export const TOOLS = [
     annotations: READ
   },
   {
+    name: 'hq_board',
+    title: 'Read a board',
+    description: 'Read the canvas board of a task, a business, or a box inside one: its boxes (notes, checklists, linked tasks, sub-boards, charts, numbers, links) and the arrows between them. Give exactly one of task, business or board. Add "inside" to go into a board box on it.',
+    inputSchema: { type: 'object', properties: { task: str('Task id.'), business: str('Business name.'), board: str('Board id from an earlier hq_board result.'), inside: str('Title of a board box on that board, to read the board inside it (e.g. "Instagram").') } },
+    annotations: READ
+  },
+  {
+    name: 'hq_board_add',
+    title: 'Add boxes to a board',
+    description: 'Add boxes to the canvas board of a task, a business, or a board box inside one, and optionally draw arrows. Creates the board if it does not exist. Use it to lay out a plan the user asked for. Box kinds: note (text; "# heading", "- bullet", "[ ] to-do" work), checklist (items), board (a box that opens its own board, e.g. one per channel), task (link a task by id), link (url), number (value, target, unit).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: str('Task id whose board to add to.'), business: str('Business name whose board to add to.'), board: str('Board id.'),
+        inside: str('Title of a board box on that board; the boxes go on the board inside it (made if needed).'),
+        boxes: {
+          type: 'array', minItems: 1, maxItems: 20, description: 'Boxes to add, in order.',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['note', 'checklist', 'board', 'task', 'link', 'number'] },
+              title: str('Box title.'), text: str('Note text, or the short description of a board box.'),
+              items: { type: 'array', items: { type: 'string' }, description: 'Checklist items.' },
+              task_id: str('For kind task: the task id.'), url: str('For kind link.'),
+              value: { type: 'number' }, target: { type: 'number' }, unit: str('For kind number.'),
+              from: str('Draw an arrow to this box from an existing box (its title, box id, or for a task box the task id) or an earlier box in this list.'),
+              colour: { type: 'string', enum: ['white', 'plum', 'blue', 'green', 'amber', 'red'] }
+            },
+            required: ['kind']
+          }
+        }
+      },
+      required: ['boxes']
+    },
+    annotations: WRITE
+  },
+  {
     name: 'hq_gst_summary',
     title: 'GST summary',
     description: 'GST position for a period: sales, output tax, input tax credit, reverse charge, set-off and cash to pay, plus warnings. Owner only. Figures are a working estimate; the GST portal is the final word.',
@@ -656,6 +693,130 @@ const HANDLERS = {
     return 'Marked ' + form + ' for ' + period + ' as filed on ' + filed_on + (vals.arn ? ' (ARN ' + vals.arn + ')' : '') + '.';
   }
 };
+
+// ---------------------------------------------------------------
+// Canvas boards
+// ---------------------------------------------------------------
+const BOX_KIND = { note: 'note', checklist: 'list', board: 'board', task: 'task', link: 'link', number: 'metric', chart: 'chart', stats: 'stats', list: 'list', metric: 'metric' };
+const KIND_WORD = { note: 'note', list: 'checklist', board: 'board', task: 'task', link: 'link', metric: 'number', chart: 'chart', stats: 'live stats' };
+
+async function resolveBoard(db, ctx, a, create) {
+  const given = ['task', 'business', 'board'].filter((k) => a[k]);
+  if (given.length !== 1) fail('Give exactly one of task, business or board.');
+  let b;
+  if (a.board) {
+    const key = String(a.board).trim().toLowerCase();
+    const rows = (await q(db.from('boards').select('*').eq('workspace_id', ctx.ws))).filter((x) => x.id.startsWith(key));
+    if (rows.length !== 1) fail(rows.length ? 'That board id matches several boards; give more characters.' : 'No board with id ' + a.board + '.');
+    b = rows[0];
+  } else {
+    const scope = a.task ? 'task' : 'business';
+    const ref = a.task ? findTask(ctx, a.task) : findBusiness(ctx, a.business);
+    const rows = await q(db.from('boards').select('*').eq('workspace_id', ctx.ws).eq('scope', scope).eq('ref_id', ref.id));
+    b = rows[0];
+    if (!b) {
+      if (!create) return { missing: true, label: (scope === 'task' ? 'task "' + ref.title + '"' : ref.name) };
+      b = { id: uid(), workspace_id: ctx.ws, scope, ref_id: ref.id, parent_id: null, title: ref.title || ref.name, nodes: [], edges: [], updated_by: ctx.owner.id, created_at: now(), updated_at: now() };
+      await q(db.from('boards').insert(b));
+    }
+  }
+  if (a.inside) {
+    const box = pickOne((b.nodes || []).filter((n) => n.kind === 'board'), a.inside, 'board box', (n) => n.title);
+    let child = box.boardId ? (await q(db.from('boards').select('*').eq('workspace_id', ctx.ws).eq('id', box.boardId)))[0] : null;
+    if (!child) {
+      if (!create) return { missing: true, label: 'the "' + box.title + '" box' };
+      child = { id: uid(), workspace_id: ctx.ws, scope: 'box', ref_id: null, parent_id: b.id, title: box.title, nodes: [], edges: [], updated_by: ctx.owner.id, created_at: now(), updated_at: now() };
+      await q(db.from('boards').insert(child));
+      const nodes = b.nodes.map((n) => (n.id === box.id ? { ...n, boardId: child.id } : n));
+      await q(db.from('boards').update({ nodes, updated_by: ctx.owner.id, updated_at: now() }).eq('id', b.id).eq('workspace_id', ctx.ws));
+    }
+    b = child;
+  }
+  return b;
+}
+
+function boardTitle(b, ctx) {
+  if (b.scope === 'task') { const t = ctx.tasks.find((x) => x.id === b.ref_id); return 'Board for task "' + (t ? t.title : '?') + '"'; }
+  if (b.scope === 'business') { const z = ctx.businesses.find((x) => x.id === b.ref_id); return 'Board for ' + (z ? z.name : '?'); }
+  return 'Board "' + (b.title || 'Untitled') + '"';
+}
+function boxTitle(n, ctx) {
+  if (n.kind === 'task') { const t = ctx.tasks.find((x) => x.id === n.taskId); return t ? t.title : n.title || 'Task'; }
+  return n.title || KIND_WORD[n.kind] || 'Box';
+}
+function describeBoard(b, ctx) {
+  const nodes = b.nodes || []; const edges = b.edges || [];
+  const out = [boardTitle(b, ctx) + ' [board ' + short(b.id) + '] — ' + nodes.length + ' boxes, ' + edges.length + ' arrows'];
+  if (!nodes.length) out.push('(empty)');
+  const ordered = [...nodes].sort((x, y) => (Math.round(x.y / 80) - Math.round(y.y / 80)) || x.x - y.x);
+  ordered.forEach((n) => {
+    let line = '• ' + boxTitle(n, ctx) + ' (' + KIND_WORD[n.kind] + ', box ' + short(n.id) + ')';
+    if (n.kind === 'note' && n.body) line += ': ' + n.body.replace(/\n+/g, ' / ').slice(0, 400);
+    if (n.kind === 'list') line += ': ' + (n.items || []).map((i) => (i.done ? '[x] ' : '[ ] ') + i.text).join('; ');
+    if (n.kind === 'task') { const t = ctx.tasks.find((x) => x.id === n.taskId); line += t ? ': ' + statusLabel(t.status) + ', ' + PRIORITIES[t.priority].word + ' [' + short(t.id) + ']' : ': (no task linked)'; }
+    if (n.kind === 'board') line += (n.body ? ': ' + n.body : '') + ' — opens its own board (use inside: "' + n.title + '")';
+    if (n.kind === 'link') line += ': ' + (n.url || '(no url)');
+    if (n.kind === 'metric') line += ': ' + n.value + (n.unit ? ' ' + n.unit : '') + (Number(n.target) ? ' of ' + n.target : '');
+    if (n.kind === 'chart') line += ': ' + (n.rows || []).map((r) => r.label + ' ' + r.value).join(', ');
+    out.push(line);
+  });
+  if (edges.length) {
+    const by = Object.fromEntries(nodes.map((n) => [n.id, n]));
+    out.push('Arrows:');
+    edges.forEach((e) => { if (by[e.from] && by[e.to]) out.push('  ' + boxTitle(by[e.from], ctx) + ' → ' + boxTitle(by[e.to], ctx) + (e.label ? ' (' + e.label + ')' : '')); });
+  }
+  return out.join('\n');
+}
+
+Object.assign(HANDLERS, {
+  async hq_board(db, ctx, a) {
+    const b = await resolveBoard(db, ctx, a, false);
+    if (b.missing) return 'No board yet for ' + b.label + '. Use hq_board_add to start one.';
+    return describeBoard(b, ctx);
+  },
+
+  async hq_board_add(db, ctx, a) {
+    const list = Array.isArray(a.boxes) ? a.boxes.slice(0, 20) : [];
+    if (!list.length) fail('Give at least one box.');
+    const b = await resolveBoard(db, ctx, a, true);
+    const nodes = [...(b.nodes || [])]; const edges = [...(b.edges || [])];
+    const H = 170; const GAP = 60; const Wd = 260;
+    const bottom = nodes.length ? Math.max(...nodes.map((n) => n.y)) + H + GAP : 40;
+    const left = nodes.length ? Math.min(...nodes.map((n) => n.x)) : 40;
+    const made = []; const byTitle = {};
+    const findFrom = (ref) => {
+      const key = norm(ref);
+      const low = String(ref).trim().toLowerCase();
+      const all = [...made, ...nodes];
+      const hit = made.find((m) => norm(m.title) === key) || nodes.find((n) => norm(boxTitle(n, ctx)) === key)
+        || all.find((n) => low.length >= 6 && (n.id.startsWith(low) || (n.taskId && n.taskId.startsWith(low))));
+      if (!hit) fail('No box called "' + ref + '" to draw an arrow from.');
+      return hit;
+    };
+    list.forEach((box, i) => {
+      const kind = BOX_KIND[String(box.kind || '').toLowerCase()];
+      if (!kind) fail('Unknown box kind "' + box.kind + '".');
+      const n = { id: uid(), kind, x: left + (i % 4) * (Wd + 60), y: bottom + Math.floor(i / 4) * (H + GAP), w: Wd, tone: box.colour || (kind === 'board' ? 'plum' : 'white'), title: String(box.title || '').slice(0, 200) };
+      if (kind === 'note') n.body = String(box.text || '');
+      if (kind === 'board') { n.body = String(box.text || ''); n.boardId = null; if (!n.title) n.title = 'Board'; }
+      if (kind === 'list') n.items = (box.items || []).map((t) => ({ id: uid(), text: String(t), done: false }));
+      if (kind === 'task') { const t = findTask(ctx, box.task_id); n.taskId = t.id; n.title = t.title; }
+      if (kind === 'link') n.url = String(box.url || '');
+      if (kind === 'metric') { n.value = Number(box.value) || 0; n.target = Number(box.target) || 0; n.unit = String(box.unit || ''); }
+      if (box.from) {
+        const src = findFrom(box.from);
+        n.x = src.x + (src.w || Wd) + 90; n.y = src.y + made.filter((m) => m._from === src.id).length * (H + 30);
+        n._from = src.id;
+        edges.push({ id: uid(), from: src.id, to: n.id, label: '' });
+      }
+      made.push(n); byTitle[norm(n.title)] = n;
+    });
+    const clean = made.map(({ _from, ...n }) => n);
+    const allNodes = [...nodes, ...clean];
+    await q(db.from('boards').update({ nodes: allNodes, edges, updated_by: ctx.owner.id, updated_at: now() }).eq('id', b.id).eq('workspace_id', ctx.ws));
+    return 'Added ' + clean.length + ' box' + (clean.length === 1 ? '' : 'es') + '. It shows in the app right away.\n\n' + describeBoard({ ...b, nodes: allNodes, edges }, ctx);
+  }
+});
 
 export async function callTool(db, config, name, args) {
   const fn = HANDLERS[name];

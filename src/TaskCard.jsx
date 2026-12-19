@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
+import { useBoardOpener } from './boardctx.js';
 import { PRIORITIES, STATUSES, dueInfo, score, taskContext, writePrompt, claudeUrl, sendUrl, statusLabel } from './logic.js';
 
 // Text field that saves when you leave it (or press Enter), so typing doesn't spam the database.
@@ -30,6 +31,7 @@ const ago = (iso) => {
 export { ago };
 
 export default function TaskCard({ task, ctx, actions, open, tab, onToggle, onTab, onQuick, isFocus }) {
+  const boards = useBoardOpener();
   const { businesses, members, updates, me } = ctx;
   const biz = businesses.find((b) => b.id === task.business_id);
   const who = members.find((m) => m.id === task.assignee_id);
@@ -75,6 +77,7 @@ export default function TaskCard({ task, ctx, actions, open, tab, onToggle, onTa
             {[['overview', 'Overview'], ['steps', `Steps${steps.length ? ' ' + nDone + '/' + steps.length : ''}`], ['thread', `Thread${thread.length ? ' ' + thread.length : ''}`], ['send', 'Send with Claude']].map(([k, l]) => (
               <button key={k} role="tab" aria-selected={tab === k} className={(tab === k ? 'on' : '') + (k === 'send' ? ' ai' : '')} onClick={() => onTab(k)}>{l}</button>
             ))}
+            <button className="tabboard" onClick={() => boards.task(task.id)}><Icon name="layers" size={15} />Open board</button>
           </div>
           {tab === 'overview' && <Overview task={task} ctx={ctx} set={set} actions={actions} sc={sc} />}
           {tab === 'steps' && <Steps task={task} set={set} />}

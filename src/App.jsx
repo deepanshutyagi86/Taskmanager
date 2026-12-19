@@ -1,7 +1,9 @@
 import Icon from './Icon.jsx';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, isCloud } from './store.js';
 import { Home, Tasks, Board, Inbox, Settings, Palette, useInbox, bizStats } from './views.jsx';
+import Canvas from './Canvas.jsx';
+import { BoardOpener } from './boardctx.js';
 import { Avatar } from './TaskCard.jsx';
 import GstView, { defaultProfile } from './GstView.jsx';
 import NewTaskDialog from './NewTask.jsx';
@@ -184,6 +186,52 @@ function Shell({ state, actions }) {
     const biz = state.businesses.find((b) => /empire/i.test(b.name) && prof.business_ids.includes(b.id)) || state.businesses.find((b) => prof.business_ids.includes(b.id));
     actions.addTask({ title: c.label, business_id: biz ? biz.id : null, priority: c.optional ? 'P3' : 'P1', due_date: c.due, next_step: c.what, status: 'next' });
   };
+  // ----- canvas boards -----
+  const [canvasId, setCanvasId] = useState(null);
+  const backTo = useRef('home');
+  const showBoard = useCallback((id, push = true) => {
+    setView((v) => { if (v !== 'canvas') backTo.current = v; return 'canvas'; });
+    setCanvasId(id);
+    if (push) { try { window.history.pushState({ hqCanvas: id }, ''); } catch { /* ignore */ } }
+    const m = document.querySelector('.main'); if (m) m.scrollTo(0, 0);
+  }, []);
+  const openBoard = useMemo(() => ({
+    task(taskId) { const t = state.tasks.find((x) => x.id === taskId); showBoard(actions.ensureBoard({ scope: 'task', ref_id: taskId, title: t ? t.title : '' })); },
+    business(bizId) { const b = state.businesses.find((x) => x.id === bizId); showBoard(actions.ensureBoard({ scope: 'business', ref_id: bizId, title: b ? b.name : '' })); },
+    id: (id) => showBoard(id)
+  }), [state.tasks, state.businesses, actions, showBoard]);
+  useEffect(() => {
+    const onPop = (e) => {
+      if (e.state && e.state.hqCanvas) { setCanvasId(e.state.hqCanvas); setView('canvas'); }
+      else setView((v) => (v === 'canvas' ? backTo.current : v));
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const leaveCanvas = () => { if (window.history.state && window.history.state.hqCanvas) window.history.back(); else setView(backTo.current); };
+  const board = view === 'canvas' ? state.boards.find((b) => b.id === canvasId) : null;
+  const crumbs = [];
+  if (board) {
+    let cur = board; let guard = 0;
+    while (cur && guard++ < 20) {
+      const c = cur;
+      if (c.scope === 'box') {
+        crumbs.unshift({ key: c.id, label: c.title || 'Board', go: () => showBoard(c.id) });
+        cur = state.boards.find((b) => b.id === c.parent_id);
+      } else if (c.scope === 'task') {
+        const t = state.tasks.find((x) => x.id === c.ref_id);
+        crumbs.unshift({ key: c.id, label: t ? t.title : 'Task', go: () => showBoard(c.id) });
+        const bz = t && state.businesses.find((b) => b.id === t.business_id);
+        if (bz) crumbs.unshift({ key: 'biz-' + bz.id, label: bz.name, go: () => openBoard.business(bz.id) });
+        cur = null;
+      } else {
+        const bz = state.businesses.find((b) => b.id === c.ref_id);
+        crumbs.unshift({ key: c.id, label: bz ? bz.name : 'Business', go: () => showBoard(c.id) });
+        cur = null;
+      }
+    }
+  }
+
   const markRead = () => { const t = new Date().toISOString(); ls.set(readKey, t); setLastRead(t); };
 
   useEffect(() => {
@@ -199,6 +247,7 @@ function Shell({ state, actions }) {
   const NAV = [['home', 'home', 'Now', ''], ['tasks', 'list', 'Tasks', openCount || ''], ['board', 'board', 'Board', ''], ['inbox', 'inbox', 'Inbox', unread || '']];
 
   return (
+    <BoardOpener.Provider value={openBoard}>
     <div className="shell">
       <nav className="rail" aria-label="Main">
         <div className="raillogo" title={state.workspace.name}>HQ</div>
@@ -229,8 +278,15 @@ function Shell({ state, actions }) {
         </div>
       </nav>
 
-      <main className="main">
-        <div className="wrap">
+      <main className={'main' + (view === 'canvas' ? ' canvasmain' : '')}>
+        {view === 'canvas' && (state.boardsMissing
+          ? <div className="wrap"><div className="card" style={{ padding: 24, marginTop: 24 }}><h2 style={{ marginTop: 0 }}>Boards need one setup step</h2>
+              <p>Open Supabase, go to SQL Editor, paste the file <code>supabase/boards.sql</code> from your Taskmanager folder and press Run. Then reload this page.</p>
+              <button className="btn" onClick={leaveCanvas}>Back</button></div></div>
+          : board ? <Canvas key={board.id} board={board} ctx={ctx} actions={actions} boards={state.boards} crumbs={crumbs} goBoard={(id) => showBoard(id)}
+              openTaskBoard={openBoard.task} openTaskDetails={(id) => openTask(id)} onBack={leaveCanvas} />
+            : <div className="wrap"><p className="sub" style={{ marginTop: 40 }}>Opening board…</p></div>)}
+        {view !== 'canvas' && <div className="wrap">
           {!isCloud && <SyncOff />}
           {view === 'home' && <Home ctx={ctx} actions={actions} go={go} openTask={openTask} openNew={openNew} state={state} />}
           {view === 'tasks' && <Tasks ctx={ctx} actions={actions} biz={biz} setBiz={setBiz} openId={openId} openTab={openTab} setOpen={setOpen} focusSignal={focusSignal} openNew={openNew} />}
@@ -238,7 +294,7 @@ function Shell({ state, actions }) {
           {view === 'inbox' && <Inbox items={inbox} lastRead={lastRead} markRead={markRead} openTask={openTask} />}
           {view === 'settings' && <Settings ctx={ctx} actions={actions} state={state} />}
           {view === 'gst' && state.me.role === 'owner' && <GstView ctx={ctx} actions={actions} state={state} addTask={addGstTask} />}
-        </div>
+        </div>}
       </main>
 
       <nav className="tabbar" aria-label="Main">
@@ -252,5 +308,6 @@ function Shell({ state, actions }) {
       {newTask && <NewTaskDialog ctx={ctx} actions={actions} initial={newTask} onClose={() => setNewTask(null)} onCreated={(id) => { setNewTask(null); openTask(id); }} />}
       {state.notice && <div className="notice">{state.notice}<button className="btn sm ghost" onClick={actions.clearNotice}>✕</button></div>}
     </div>
+    </BoardOpener.Provider>
   );
 }
